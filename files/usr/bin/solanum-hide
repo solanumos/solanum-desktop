@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+group="${1:-}"
+[[ $group =~ ^(pad|min)$ ]] || {
+  echo "usage: solanum-hide pad|min" >&2
+  exit 1
+}
+other=min
+[[ $group == pad ]] || other=pad
+id="$(swaymsg -t get_tree | jq -r '.. | objects | select(.focused and .pid) | .id')"
+[[ -z $id ]] || swaymsg "[con_id=$id] unmark _$other-$id, mark --add _$group-$id, move scratchpad" >/dev/null
