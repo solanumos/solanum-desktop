@@ -15,6 +15,7 @@ mkdir -p "$state/session"
 (umask 077 && : >"$log")
 flags=()
 [[ ! -d /sys/module/nvidia ]] || flags+=(--unsupported-gpu)
+trap : TERM HUP
 started=$SECONDS
 sway "${flags[@]}" -c /usr/share/solanum/desktop/config >>"$log" 2>&1
 status=$?
