@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+gap=10
+zones="left	Left half	0 0 3 6
+right	Right half	3 0 3 6
+top	Top half	0 0 6 3
+bottom	Bottom half	0 3 6 3
+top-left	Top left quarter	0 0 3 3
+top-right	Top right quarter	3 0 3 3
+bottom-left	Bottom left quarter	0 3 3 3
+bottom-right	Bottom right quarter	3 3 3 3
+full	Whole screen	0 0 6 6
+left-third	Left third	0 0 2 6
+middle-third	Middle third	2 0 2 6
+right-third	Right third	4 0 2 6
+left-two-thirds	Left two thirds	0 0 4 6
+right-two-thirds	Right two thirds	2 0 4 6"
+
+zone="${1:-}"
+if [[ $zone == menu ]]; then
+  picked="$(cut -f 2 <<<"$zones" | /usr/lib/solanum/pick layouts)" || exit 0
+  zone="$(awk -F '\t' -v picked="$picked" '$2 == picked { print $1 }' <<<"$zones")"
+fi
+read -r across down wide tall < <(awk -F '\t' -v zone="$zone" '$1 == zone { print $3 }' <<<"$zones") || {
+  echo "usage: solanum-snap menu|$(cut -f 1 <<<"$zones" | paste -sd '|')" >&2
+  exit 1
+}
+id="$(swaymsg -t get_tree | jq -r '.. | objects | select(.focused and .pid) | .id')"
+[[ -n $id ]] || exit 0
+read -r x y width height < <(swaymsg -t get_workspaces | jq -r '.[] | select(.focused) | .rect | "\(.x) \(.y) \(.width) \(.height)"')
+span() {
+  local low=$(($1 + $2 * $3 / 6)) high=$(($1 + $2 * $4 / 6))
+  (($3 == 0)) || low=$((low + gap / 2))
+  (($4 == 6)) || high=$((high - gap / 2))
+  echo "$low $((high - low))"
+}
+read -r left long < <(span "$x" "$width" "$across" $((across + wide)))
+read -r top high < <(span "$y" "$height" "$down" $((down + tall)))
+swaymsg "[con_id=$id] fullscreen disable, floating enable, resize set width $long px height $high px, move absolute position $left px $top px" >/dev/null
