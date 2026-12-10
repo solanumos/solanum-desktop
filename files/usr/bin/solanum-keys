@@ -1,15 +1,42 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-list() {
-  local file files=()
-  for file in /usr/share/solanum/sway.d/*.conf /etc/solanum/sway/*.conf "$HOME"/.config/solanum/sway/*.conf; do
-    if [[ -f $file && -r $file ]]; then
-      files+=("$file")
+config=/usr/share/solanum/desktop/config
+
+expand() {
+  local file="$1" depth="$2" line pattern rest name path real
+  while IFS= read -r line || [[ -n $line ]]; do
+    if ((depth < 10)) && [[ $line =~ ^[[:space:]]*include[[:space:]]+(.*[^[:space:]]) ]]; then
+      rest="${BASH_REMATCH[1]}"
+      rest="${rest#[\"\']}"
+      rest="${rest%[\"\']}"
+      [[ $rest != "~"* ]] || rest="$HOME${rest:1}"
+      pattern=""
+      while [[ $rest =~ ^([^$]*)[$][{]?([A-Za-z_][A-Za-z0-9_]*)[}]?(.*)$ ]]; do
+        name="${BASH_REMATCH[2]}"
+        pattern+="${BASH_REMATCH[1]}${!name:-}"
+        rest="${BASH_REMATCH[3]}"
+      done
+      pattern+="$rest"
+      [[ $pattern == /* ]] || pattern="${file%/*}/$pattern"
+      while IFS= read -r path; do
+        real="$(readlink -f "$path")"
+        if [[ -f $real && -r $real && -z ${seen[$real]:-} ]]; then
+          seen[$real]=1
+          expand "$path" $((depth + 1))
+        fi
+      done < <(compgen -G "$pattern" || true)
+    else
+      printf '%s\n' "$line"
     fi
-  done
-  ((${#files[@]})) || return 0
-  awk '
+  done <"$file"
+}
+
+list() {
+  local -A seen=()
+  [[ -r $config ]] || return 0
+  seen[$(readlink -f "$config")]=1
+  expand "$config" 0 | awk '
     function canon(kind, chord, flags,   count, parts, at, part, held, key, text, mod) {
       count = split(chord, parts, "+")
       for (at = 1; at <= count; at++) {
@@ -120,7 +147,7 @@ list() {
         print shown "\t" (names[id] != "" ? names[id] : commands[id]) "\t" commands[id]
       }
     }
-  ' "${files[@]}"
+  '
 }
 
 case "${1:-}" in
