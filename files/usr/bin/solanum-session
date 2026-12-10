@@ -13,4 +13,6 @@ mkdir -p "$state/session"
 [[ -e $state/theme ]] || ln -sfn /usr/share/solanum/theme "$state/theme"
 [[ ! -f $log ]] || mv -f "$log" "$log.1"
 (umask 077 && : >"$log")
-exec sway -c /usr/share/solanum/desktop/config >>"$log" 2>&1
+flags=()
+[[ ! -d /sys/module/nvidia ]] || flags+=(--unsupported-gpu)
+exec sway "${flags[@]}" -c /usr/share/solanum/desktop/config >>"$log" 2>&1
