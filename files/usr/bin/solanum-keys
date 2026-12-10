@@ -50,6 +50,8 @@ list() {
 
     function take(kind, chord, flags, command, gone,   id) {
       id = canon(kind, chord, flags)
+      if (flags ~ /--locked/)
+        id = id SUBSEP
       if (!(id in seen)) {
         ids[++total] = id
         seen[id] = 1
@@ -108,9 +110,15 @@ list() {
     }
 
     END {
-      for (at = 1; at <= total; at++)
-        if (!dropped[ids[at]])
-          print ids[at] "\t" (names[ids[at]] != "" ? names[ids[at]] : commands[ids[at]]) "\t" commands[ids[at]]
+      for (at = 1; at <= total; at++) {
+        id = ids[at]
+        if (dropped[id])
+          continue
+        shown = id
+        if (sub(SUBSEP "$", "", shown) && (shown in seen) && !dropped[shown])
+          shown = shown " (locked)"
+        print shown "\t" (names[id] != "" ? names[id] : commands[id]) "\t" commands[id]
+      }
     }
   ' "${files[@]}"
 }
