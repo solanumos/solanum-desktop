@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-  echo "usage: solanum-workspace 1-10|move 1-10" >&2
+  echo "usage: solanum-workspace 1-10|move 1-10|next|prev" >&2
   exit 1
 }
 
@@ -16,6 +16,14 @@ case "${1:-}" in
   move)
     [[ ${2:-} =~ ^([1-9]|10)$ ]] || usage
     swaymsg -q "move container to workspace number $(own "$2")"
+    ;;
+  next | prev)
+    target="$(swaymsg -t get_workspaces | jq -r --arg here "$here" --arg step "$1" '
+      [.[] | select(.output == $here)] as $list
+      | ($list | map(.focused) | index(true)) as $at
+      | $list[if $step == "next" then $at + 1 else $at - 1 end] // empty
+      | select($at + (if $step == "next" then 1 else -1 end) >= 0) | .name')"
+    [[ -z $target ]] || swaymsg -q "workspace \"${target//\"/\\\"}\""
     ;;
   [1-9] | 10)
     commands=""
