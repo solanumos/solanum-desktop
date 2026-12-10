@@ -1,5 +1,12 @@
 #!/usr/bin/env bash
 
+for file in /usr/share/solanum/env.d/*.sh "$HOME"/.config/solanum/env.d/*.sh; do
+  [[ -f $file ]] || continue
+  set -a
+  . "$file"
+  set +a
+done
+
 log="$HOME/.local/state/solanum/session/sway.log"
 mkdir -p "${log%/*}"
 [[ ! -f $log ]] || mv -f "$log" "$log.1"
