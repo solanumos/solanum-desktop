@@ -28,12 +28,12 @@ list() {
         key = parts[2] "-finger " parts[1] " " parts[3]
       else if (kind == "bindcode")
         key = key == 19 ? "0" : key >= 10 && key <= 18 ? key - 9 : key == 49 ? "`" : "code " key
-      else if (key ~ /^[a-z]$/)
-        key = toupper(key)
-      else if (key ~ /^Super_[LR]$/)
-        key = "Super"
       else if (key in buttons)
         key = buttons[key]
+      else if (key ~ /^Super_[LR]$/)
+        key = "Super"
+      else if (key ~ /^[a-z]/)
+        key = toupper(substr(key, 1, 1)) substr(key, 2)
       text = ""
       for (mod = 1; mod <= 4; mod++)
         if (order[mod] in held) {
