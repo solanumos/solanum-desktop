@@ -1,0 +1,4 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+exec fuzzel --dmenu --config "$(/usr/lib/solanum/config desktop fuzzel.ini)" --prompt "${1:-}> "
