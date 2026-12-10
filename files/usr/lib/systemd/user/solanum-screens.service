@@ -1,0 +1,13 @@
+[Unit]
+Description=Screen layouts from kanshi
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionPathExists=%h/.config/solanum/desktop/kanshi
+
+[Service]
+ExecStart=/usr/bin/kanshi -c %h/.config/solanum/desktop/kanshi
+ExecReload=/bin/kill -HUP $MAINPID
+Restart=on-failure
+
+[Install]
+WantedBy=solanum-session.target
