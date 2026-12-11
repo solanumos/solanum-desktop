@@ -139,6 +139,11 @@ struct Edges {
     resting: Option<(String, Corner)>,
     dwell: Option<(String, Corner)>,
     leaving: bool,
+    back: HashMap<String, String>,
+}
+
+fn quote(text: &str) -> String {
+    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
 }
 
 impl Edges {
@@ -158,6 +163,7 @@ impl Edges {
             resting: None,
             dwell: None,
             leaving: false,
+            back: HashMap::new(),
         };
         let tree = edges.sway.tree()?;
         edges.remember(&tree);
@@ -305,12 +311,41 @@ impl Edges {
             return Ok(());
         }
         let (program, args): (&str, &[&str]) = match action {
+            Action::Desktop => return self.desktop(screen),
             Action::Launcher => ("solanum-launcher", &["apps"]),
             Action::Lock => ("solanum-lock", &[]),
             Action::Notifications => ("/usr/lib/solanum/bar/notifications", &["pick"]),
             Action::Overview => ("solanum-overview", &[]),
         };
         Ok(run::detach(program, args)?)
+    }
+
+    fn desktop(&mut self, output: &str) -> Fallible<()> {
+        let tree = self.sway.tree()?;
+        let workspaces = self.sway.workspaces()?;
+        let Some(here) = workspaces
+            .iter()
+            .find(|workspace| workspace.visible && workspace.output == output)
+        else {
+            return Ok(());
+        };
+        let empty = named(&tree, &here.name).is_none_or(|node| children(node).next().is_none());
+        if !empty {
+            self.back.insert(output.to_string(), here.name.clone());
+            let free =
+                (1..).find(|number| workspaces.iter().all(|workspace| workspace.num != *number));
+            let free = free.unwrap_or(1);
+            return self.sway.run(&format!(
+                "focus output {}; workspace number {free}",
+                quote(output)
+            ));
+        }
+        match self.back.remove(output) {
+            Some(back) if workspaces.iter().any(|workspace| workspace.name == back) => {
+                self.sway.run(&format!("workspace {}", quote(&back)))
+            }
+            _ => Ok(()),
+        }
     }
 
     fn entered(&mut self, place: &Place, x: f64, y: f64) -> Fallible<Act> {

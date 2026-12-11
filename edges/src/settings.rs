@@ -7,12 +7,20 @@ use crate::spots::Corner;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     Launcher,
+    Desktop,
     Lock,
     Notifications,
     Overview,
 }
 
-const ACTIONS: [&str; 5] = ["off", "launcher", "lock", "notifications", "overview"];
+const ACTIONS: [&str; 6] = [
+    "off",
+    "launcher",
+    "desktop",
+    "lock",
+    "notifications",
+    "overview",
+];
 
 fn key(corner: Corner) -> &'static str {
     match corner {
@@ -35,6 +43,7 @@ impl Settings {
         let conf = Conf::load("desktop", "edges.conf");
         let action = |corner: Corner| match conf.word(key(corner), &ACTIONS).as_deref() {
             Some("launcher") => Some(Action::Launcher),
+            Some("desktop") => Some(Action::Desktop),
             Some("lock") => Some(Action::Lock),
             Some("notifications") => Some(Action::Notifications),
             Some("overview") => Some(Action::Overview),
