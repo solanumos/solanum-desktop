@@ -1,9 +1,75 @@
 use solanum_common::pixels::{Edge, Layer, Screen, Surface};
 use solanum_common::sway::Rect;
 
+const SQUARE: i32 = 2;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Corner {
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl Corner {
+    pub const ALL: [Corner; 4] = [
+        Corner::TopLeft,
+        Corner::TopRight,
+        Corner::BottomLeft,
+        Corner::BottomRight,
+    ];
+
+    fn right(self) -> bool {
+        matches!(self, Corner::TopRight | Corner::BottomRight)
+    }
+
+    fn bottom(self) -> bool {
+        matches!(self, Corner::BottomLeft | Corner::BottomRight)
+    }
+
+    pub fn zone(self) -> &'static str {
+        match self {
+            Corner::TopLeft => "top-left",
+            Corner::TopRight => "top-right",
+            Corner::BottomLeft => "bottom-left",
+            Corner::BottomRight => "bottom-right",
+        }
+    }
+
+    fn origin(self, area: Rect) -> (i32, i32) {
+        let x = if self.right() {
+            area.x + area.width - SQUARE
+        } else {
+            area.x
+        };
+        let y = if self.bottom() {
+            area.y + area.height - SQUARE
+        } else {
+            area.y
+        };
+        (x, y)
+    }
+
+    fn outer(self, screen: &Screen, screens: &[Screen]) -> bool {
+        let area = screen.area;
+        let (x, past_x) = match self.right() {
+            true => (area.x + area.width - 1, area.x + area.width),
+            false => (area.x, area.x - 1),
+        };
+        let (y, past_y) = match self.bottom() {
+            true => (area.y + area.height - 1, area.y + area.height),
+            false => (area.y, area.y - 1),
+        };
+        [(past_x, y), (x, past_y), (past_x, past_y)]
+            .into_iter()
+            .all(|point| !elsewhere(screen, screens, point))
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
     Strip(Edge),
+    Corner(Corner),
 }
 
 impl Spot {
@@ -14,6 +80,21 @@ impl Spot {
                 surface.edges(&[edge, Edge::Left, Edge::Right]).size(0, 1)
             }
             Spot::Strip(edge) => surface.edges(&[edge, Edge::Top, Edge::Bottom]).size(1, 0),
+            Spot::Corner(corner) => {
+                let down = if corner.bottom() {
+                    Edge::Bottom
+                } else {
+                    Edge::Top
+                };
+                let side = if corner.right() {
+                    Edge::Right
+                } else {
+                    Edge::Left
+                };
+                surface
+                    .edges(&[down, side])
+                    .size(SQUARE as u32, SQUARE as u32)
+            }
         }
     }
 
@@ -22,6 +103,7 @@ impl Spot {
             Spot::Strip(Edge::Bottom) => (area.x, area.y + area.height - 1),
             Spot::Strip(Edge::Right) => (area.x + area.width - 1, area.y),
             Spot::Strip(_) => (area.x, area.y),
+            Spot::Corner(corner) => corner.origin(area),
         }
     }
 }
@@ -55,6 +137,14 @@ pub fn strips(screen: &Screen, screens: &[Screen]) -> Vec<Spot> {
                 || outer(edge, screen, screens, right, bottom)
         })
         .map(Spot::Strip)
+        .collect()
+}
+
+pub fn corners(screen: &Screen, screens: &[Screen], armed: impl Fn(Corner) -> bool) -> Vec<Spot> {
+    Corner::ALL
+        .into_iter()
+        .filter(|&corner| armed(corner) && corner.outer(screen, screens))
+        .map(Spot::Corner)
         .collect()
 }
 

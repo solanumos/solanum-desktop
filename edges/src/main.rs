@@ -262,9 +262,13 @@ impl Edges {
         };
         let (left, top) = spot.origin(screen.area);
         let (x, y) = (left + x.floor() as i32, top + y.floor() as i32);
-        let Spot::Strip(edge) = spot;
-        let outer = spots::outer(edge, screen, &self.screens, x, y);
-        let zone = spots::zone(edge, screen.area, x, y, self.settings.top);
+        let (outer, zone) = match spot {
+            Spot::Strip(edge) => (
+                spots::outer(edge, screen, &self.screens, x, y),
+                spots::zone(edge, screen.area, x, y, self.settings.top),
+            ),
+            Spot::Corner(corner) => (true, corner.zone()),
+        };
         let output = screen.name.clone();
         let tree = self.sway.tree()?;
         let window = focused(&tree).filter(|window| outer && self.dropped(window, x, y));
@@ -278,12 +282,16 @@ impl Edges {
 
     fn surfaces(&mut self, screen: &Screen, screens: &[Screen]) -> Vec<Surface> {
         self.screens = screens.to_vec();
-        let shown = self.view.floating && !self.view.full.contains(&screen.name);
-        let spots = if shown {
+        let full = self.view.full.contains(&screen.name);
+        let mut spots = if self.view.floating && !full {
             spots::strips(screen, screens)
         } else {
             Vec::new()
         };
+        let settings = &self.settings;
+        spots.extend(spots::corners(screen, screens, |corner| {
+            settings.action(corner).is_some() && (!full || settings.full_screen)
+        }));
         let surfaces = spots.iter().map(|spot| spot.surface()).collect();
         self.spots.insert(screen.name.clone(), spots);
         surfaces
