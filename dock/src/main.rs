@@ -1,10 +1,12 @@
 mod bar;
+mod desk;
 
 use std::cell::RefCell;
 use std::rc::Rc;
 
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib};
+use solanum_common::sway::Sway;
 use solanum_common::{log, look};
 
 use bar::Bar;
@@ -13,10 +15,24 @@ const ID: &str = "org.solanumos.Dock";
 
 struct Dock {
     app: gtk::Application,
+    sway: RefCell<Sway>,
     bars: RefCell<Vec<Bar>>,
 }
 
 impl Dock {
+    fn refresh(&self) {
+        let desk = match desk::read(&mut self.sway.borrow_mut()) {
+            Ok(desk) => desk,
+            Err(error) => {
+                log::warn(format_args!("Sway's windows couldn't be read: {error}"));
+                return;
+            }
+        };
+        for bar in self.bars.borrow().iter() {
+            bar.show(&desk.windows);
+        }
+    }
+
     fn place(&self) {
         for bar in self.bars.take() {
             bar.close();
@@ -29,13 +45,15 @@ impl Dock {
             bars.push(Bar::new(&self.app, &monitor));
         }
         *self.bars.borrow_mut() = bars;
+        self.refresh();
     }
 }
 
-fn begin(app: &gtk::Application) {
+fn begin(app: &gtk::Application, sway: Sway) {
     std::mem::forget(app.hold());
     let dock = Rc::new(Dock {
         app: app.clone(),
+        sway: RefCell::new(sway),
         bars: RefCell::default(),
     });
     if let Some(display) = gdk::Display::default() {
@@ -49,12 +67,19 @@ fn begin(app: &gtk::Application) {
 
 fn main() -> glib::ExitCode {
     log::start("dock");
+    let sway = match Sway::connect() {
+        Ok(sway) => sway,
+        Err(error) => {
+            log::error(format_args!("Sway can't be reached: {error}"));
+            return glib::ExitCode::FAILURE;
+        }
+    };
     let app = gtk::Application::builder().application_id(ID).build();
     look::start(&app, "dock");
-    let started = RefCell::new(false);
+    let waiting = RefCell::new(Some(sway));
     app.connect_activate(move |app| {
-        if !started.replace(true) {
-            begin(app);
+        if let Some(sway) = waiting.take() {
+            begin(app, sway);
         }
     });
     app.run()
