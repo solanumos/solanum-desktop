@@ -20,6 +20,8 @@ use settings::{Action, Settings};
 use spots::{Corner, Spot};
 
 const SETTLE: Duration = Duration::from_millis(100);
+const BACK: Duration = Duration::from_secs(1);
+const LONGEST: Duration = Duration::from_secs(8);
 
 fn frame(node: &Node) -> Rect {
     let rect = Rect::from(node.rect);
@@ -139,6 +141,8 @@ struct Edges {
     resting: Option<(String, Corner)>,
     dwell: Option<(Instant, String, Corner)>,
     settle: Option<Instant>,
+    away: Option<Instant>,
+    pause: Duration,
     back: HashMap<String, String>,
 }
 
@@ -163,6 +167,8 @@ impl Edges {
             resting: None,
             dwell: None,
             settle: None,
+            away: None,
+            pause: BACK,
             back: HashMap::new(),
         };
         let tree = edges.sway.tree()?;
@@ -210,9 +216,11 @@ impl Edges {
             self.remember(&tree);
         }
         let now = view(&tree, &self.sway.workspaces()?);
+        self.pause = BACK;
+        let back = self.away.take().is_some();
         let changed = now != self.view;
         self.view = now;
-        Ok(changed)
+        Ok(changed || back)
     }
 
     fn wake(&mut self, restart: bool) -> Act {
@@ -294,14 +302,27 @@ impl Edges {
             }
             self.resting = Some((screen, corner));
         }
+        if self.away.take_if(|at| *at <= now).is_some() {
+            return Act::QUIT;
+        }
         Act::NONE
     }
 
+    fn give_way(&mut self) -> Act {
+        self.away = Some(Instant::now() + self.pause);
+        self.pause = (self.pause * 2).min(LONGEST);
+        Act::QUIT
+    }
+
     fn timed(&self, act: Act) -> Act {
-        let next = [self.dwell.as_ref().map(|(at, ..)| *at), self.settle]
-            .into_iter()
-            .flatten()
-            .min();
+        let next = [
+            self.dwell.as_ref().map(|(at, ..)| *at),
+            self.settle,
+            self.away,
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         match next {
             Some(at) => act.after(at.saturating_duration_since(Instant::now())),
             None => act,
@@ -389,10 +410,14 @@ impl Edges {
         let window = focused(&tree)
             .filter(|window| outer && self.dropped(window, x, y))
             .map(|window| window.id);
+        let strip = matches!(spot, Spot::Strip(_)) && corner.is_none();
         self.arrive(corner, window.is_some());
-        if let Some(id) = window {
-            self.snap(id, zone, &output)?;
-        }
+        let Some(id) = window else {
+            self.remember(&tree);
+            return Ok(if strip { self.give_way() } else { Act::NONE });
+        };
+        self.pause = BACK;
+        self.snap(id, zone, &output)?;
         let tree = self.sway.tree()?;
         self.remember(&tree);
         Ok(Act::NONE)
@@ -401,7 +426,7 @@ impl Edges {
     fn surfaces(&mut self, screen: &Screen, screens: &[Screen]) -> Vec<Surface> {
         self.screens = screens.to_vec();
         let full = self.view.full.contains(&screen.name);
-        let mut spots = if self.view.floating && !full {
+        let mut spots = if self.view.floating && !full && self.away.is_none() {
             spots::strips(screen, screens)
         } else {
             Vec::new()
