@@ -37,8 +37,9 @@ list() {
   [[ -r $config ]] || return 0
   seen[$(readlink -f "$config")]=1
   expand "$config" 0 | awk '
-    function canon(kind, chord, flags,   count, parts, at, part, held, key, text, mod) {
+    function canon(kind, chord, flags,   count, parts, at, part, held, extra, extras, key, text, mod) {
       count = split(chord, parts, "+")
+      extras = 0
       for (at = 1; at <= count; at++) {
         part = parts[at]
         if (part in vars)
@@ -47,6 +48,8 @@ list() {
           if (part ~ /^(Mod4|Super)$/) part = "Super"
           else if (part ~ /^(Control|Ctrl)$/) part = "Ctrl"
           else if (part ~ /^(Mod1|Alt)$/) part = "Alt"
+          if (!(part in held) && part !~ /^(Super|Ctrl|Alt|Shift)$/)
+            extra[++extras] = part
           held[part] = 1
         } else
           key = part
@@ -63,12 +66,10 @@ list() {
         key = toupper(substr(key, 1, 1)) substr(key, 2)
       text = ""
       for (mod = 1; mod <= 4; mod++)
-        if (order[mod] in held) {
+        if (order[mod] in held)
           text = text order[mod] "+"
-          delete held[order[mod]]
-        }
-      for (mod in held)
-        text = text mod "+"
+      for (mod = 1; mod <= extras; mod++)
+        text = text extra[mod] "+"
       text = text key
       if (flags ~ /--release/)
         text = text " (release)"
