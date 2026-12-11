@@ -27,6 +27,11 @@ button.window:hover {
   color: var(--ink);
 }
 
+button.window.chosen {
+  background-color: var(--ink);
+  color: var(--paper);
+}
+
 button.window image {
   filter: grayscale(1);
 }

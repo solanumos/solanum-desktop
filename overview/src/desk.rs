@@ -31,9 +31,16 @@ pub struct Desk {
     pub spaces: Vec<Space>,
     pub hidden: Vec<Win>,
     pub output: Option<String>,
+    pub focused: Option<i64>,
 }
 
 impl Desk {
+    pub fn space_of(&self, id: i64) -> Option<&Space> {
+        self.spaces
+            .iter()
+            .find(|space| space.windows.iter().any(|win| win.id == id))
+    }
+
     pub fn several(&self) -> bool {
         self.spaces
             .iter()
@@ -123,6 +130,8 @@ pub fn read(sway: &mut Sway) -> Fallible<Desk> {
             &other.name,
         ))
     });
+    let mut all = Vec::new();
+    views(&tree, &mut all);
     Ok(Desk {
         spaces,
         hidden: inside(&tree, "__i3_scratch"),
@@ -130,5 +139,6 @@ pub fn read(sway: &mut Sway) -> Fallible<Desk> {
             .iter()
             .find(|output| output.focused)
             .map(|output| output.name.clone()),
+        focused: all.iter().find(|node| node.focused).map(|node| node.id),
     })
 }

@@ -1,7 +1,7 @@
 mod desk;
 mod view;
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use solanum_common::log;
@@ -11,17 +11,30 @@ use solanum_common::look::{self, Layer};
 use solanum_common::sway::{Fallible, Sway};
 use solanum_common::words::t;
 
-use desk::Desk;
+use desk::{Desk, Win};
 use view::{Names, View};
 
 const ID: &str = "org.solanumos.Overview";
 
+fn order(desk: &Desk) -> Vec<&Win> {
+    let mut all = Vec::new();
+    for space in &desk.spaces {
+        let mut windows: Vec<&Win> = space.windows.iter().collect();
+        windows.sort_by_key(|win| (win.area.y, win.area.x));
+        all.extend(windows);
+    }
+    all.extend(&desk.hidden);
+    all
+}
+
 struct Overview {
     window: gtk::ApplicationWindow,
     size: (i32, i32),
+    sway: RefCell<Sway>,
     names: RefCell<Names>,
     desk: RefCell<Desk>,
     view: RefCell<Option<View>>,
+    chosen: Cell<Option<i64>>,
 }
 
 impl Overview {
@@ -45,7 +58,9 @@ impl Overview {
         let overview = Rc::new(Overview {
             window,
             size,
+            sway: RefCell::new(sway),
             names: RefCell::default(),
+            chosen: Cell::new(desk.focused),
             desk: RefCell::new(desk),
             view: RefCell::default(),
         });
@@ -59,12 +74,9 @@ impl Overview {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| {
-            let Some(overview) = weak.upgrade().filter(|_| key == gdk::Key::Escape) else {
-                return glib::Propagation::Proceed;
-            };
-            overview.close();
-            glib::Propagation::Stop
+        keys.connect_key_pressed(move |_, key, code, state| match weak.upgrade() {
+            Some(overview) => overview.key(key, code, state),
+            None => glib::Propagation::Proceed,
         });
         self.window.add_controller(keys);
         let click = gtk::GestureClick::new();
@@ -75,12 +87,107 @@ impl Overview {
             }
         });
         self.window.add_controller(click);
+        let flags =
+            gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE;
+        let scroll = gtk::EventControllerScroll::new(flags);
+        let weak = Rc::downgrade(self);
+        scroll.connect_scroll(move |_, _, dy| {
+            if let Some(overview) = weak.upgrade() {
+                if dy != 0.0 {
+                    overview.step(if dy > 0.0 { 1 } else { -1 });
+                }
+            }
+            glib::Propagation::Stop
+        });
+        self.window.add_controller(scroll);
     }
 
     fn build(self: &Rc<Self>) {
         let view = View::build(&self.desk.borrow(), &mut self.names.borrow_mut(), self.size);
         self.window.set_child(Some(&view.root));
         *self.view.borrow_mut() = Some(view);
+        self.mark();
+    }
+
+    fn shown(&self) -> Vec<i64> {
+        let desk = self.desk.borrow();
+        order(&desk).into_iter().map(|win| win.id).collect()
+    }
+
+    fn current(&self, shown: &[i64]) -> Option<i64> {
+        let chosen = self.chosen.get().filter(|id| shown.contains(id));
+        chosen.or_else(|| shown.first().copied())
+    }
+
+    fn mark(&self) {
+        let shown = self.shown();
+        let current = self.current(&shown);
+        let desk = self.desk.borrow();
+        let all = order(&desk);
+        let found = all.iter().find(|win| Some(win.id) == current);
+        let heading = match found {
+            Some(win) => win.title.clone(),
+            None if all.is_empty() => t("No windows are open", &[]),
+            None => String::new(),
+        };
+        let mut parts = Vec::new();
+        if let Some(win) = found {
+            parts.push(self.names.borrow_mut().of(&win.app).0);
+            parts.push(match desk.space_of(win.id) {
+                Some(space) if desk.several() => {
+                    t("Workspace %s on %s", &[&space.name, &space.output])
+                }
+                Some(space) => t("Workspace %s", &[&space.name]),
+                None => t("Hidden", &[]),
+            });
+        }
+        if let Some(view) = self.view.borrow().as_ref() {
+            view.mark(current, &shown, &heading, &parts.join(" · "));
+        }
+    }
+
+    fn step(&self, by: isize) {
+        let shown = self.shown();
+        let Some(last) = shown.len().checked_sub(1) else {
+            return;
+        };
+        let at = self
+            .current(&shown)
+            .and_then(|id| shown.iter().position(|each| *each == id))
+            .unwrap_or(0);
+        let next = at.saturating_add_signed(by).min(last);
+        self.chosen.set(Some(shown[next]));
+        self.mark();
+    }
+
+    fn key(self: &Rc<Self>, key: gdk::Key, _: u32, _: gdk::ModifierType) -> glib::Propagation {
+        let shown = self.shown();
+        let current = self.current(&shown);
+        match key {
+            gdk::Key::Left | gdk::Key::ISO_Left_Tab => self.step(-1),
+            gdk::Key::Right | gdk::Key::Tab => self.step(1),
+            gdk::Key::Home => self.step(isize::MIN),
+            gdk::Key::End => self.step(isize::MAX),
+            gdk::Key::Escape => self.close(),
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                if let Some(id) = current {
+                    self.go(id);
+                }
+            }
+            _ => return glib::Propagation::Proceed,
+        }
+        glib::Propagation::Stop
+    }
+
+    fn run(&self, command: &str) {
+        if let Err(error) = self.sway.borrow_mut().run(command) {
+            log::warn(format_args!("{command}: {error}"));
+        }
+    }
+
+    fn go(&self, id: i64) {
+        self.run(&format!("[con_id={id}] focus"));
+        self.close();
     }
 
     fn close(&self) {

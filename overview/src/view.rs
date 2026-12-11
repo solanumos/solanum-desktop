@@ -35,6 +35,9 @@ impl Names {
 pub struct View {
     pub root: gtk::Box,
     pub columns: usize,
+    heading: gtk::Label,
+    detail: gtk::Label,
+    boxes: Vec<(i64, gtk::Button)>,
 }
 
 fn fit(count: i32, wide: i32, high: i32, ratio: f64) -> (i32, i32) {
@@ -121,7 +124,13 @@ impl View {
         root.set_margin_top(MARGIN);
         root.set_margin_start(MARGIN);
         root.set_margin_end(MARGIN);
-        let mut view = View { root, columns: 1 };
+        let mut view = View {
+            root,
+            columns: 1,
+            heading: line("", "title"),
+            detail: line("", "detail"),
+            boxes: Vec::new(),
+        };
         let screen = desk
             .spaces
             .iter()
@@ -155,10 +164,16 @@ impl View {
             for win in &desk.hidden {
                 let (name, icon) = names.of(&win.app);
                 let button = window(win, &name, icon, (160, 40));
+                view.boxes.push((win.id, button.clone()));
                 shelf.append(&button);
             }
             view.root.append(&shelf);
         }
+        let info = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        info.set_margin_bottom(MARGIN / 2);
+        info.append(&view.heading);
+        info.append(&view.detail);
+        view.root.append(&info);
         view
     }
 
@@ -192,6 +207,7 @@ impl View {
             let (x, y, across, down) = place(win.area, space.screen, wide, high);
             let (app, icon) = names.of(&win.app);
             let button = window(win, &app, icon, (across, down));
+            self.boxes.push((win.id, button.clone()));
             screen.put(&button, f64::from(x), f64::from(y));
         }
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -206,5 +222,22 @@ impl View {
         cell.append(&frame);
         cell.append(&line(&caption, "heading"));
         cell
+    }
+
+    pub fn mark(&self, chosen: Option<i64>, shown: &[i64], heading: &str, detail: &str) {
+        for (id, button) in &self.boxes {
+            set(button, "chosen", Some(*id) == chosen);
+            set(button, "dim", !shown.contains(id));
+        }
+        self.heading.set_text(heading);
+        self.detail.set_text(detail);
+    }
+}
+
+fn set(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
+    if on {
+        widget.add_css_class(class);
+    } else {
+        widget.remove_css_class(class);
     }
 }
