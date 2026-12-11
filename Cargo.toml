@@ -1,5 +1,5 @@
 [workspace]
-members = ["dock", "edges", "snap"]
+members = ["dock", "edges", "overview", "snap"]
 resolver = "3"
 
 [workspace.package]
