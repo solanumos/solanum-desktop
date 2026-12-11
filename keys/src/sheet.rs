@@ -469,6 +469,11 @@ impl Sheet {
                 .set_text(&t("Only keys on the keyboard change here", &[]));
             return;
         }
+        if item.binding.command == "mode default" {
+            self.locked
+                .set_text(&t("Keys that leave a mode don't change here", &[]));
+            return;
+        }
         self.mode(change::MODE);
         self.listening.set(Some(at));
         self.name
