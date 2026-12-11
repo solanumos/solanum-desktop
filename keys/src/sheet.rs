@@ -1,11 +1,15 @@
 use std::cell::{Cell, RefCell};
+use std::io::{Read, Write};
+use std::os::fd::AsRawFd;
+use std::os::unix::net::UnixStream;
 use std::rc::Rc;
+use std::thread;
 
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib, pango};
 use solanum_common::look::{self, Layer};
-use solanum_common::sway::{self, Binding, Fallible, Sway};
+use solanum_common::sway::{self, Binding, Event, EventType, Fallible, Sway};
 use solanum_common::words::t;
 
 use crate::board::Board;
@@ -212,6 +216,7 @@ impl Sheet {
             board,
         });
         sheet.listen();
+        sheet.follow();
         sheet.fill();
         sheet.window.present();
         Ok(sheet)
@@ -248,6 +253,51 @@ impl Sheet {
                 sheet.run();
             }
         });
+    }
+
+    fn follow(self: &Rc<Self>) {
+        let Ok(events) = self.sway.borrow().events(&[EventType::Mode]) else {
+            return;
+        };
+        let Ok((reader, mut writer)) = UnixStream::pair() else {
+            return;
+        };
+        if reader.set_nonblocking(true).is_err() {
+            return;
+        }
+        let spawned = thread::Builder::new()
+            .name(String::from("keys-mode"))
+            .spawn(move || {
+                for event in events {
+                    let left = matches!(&event, Event::Mode(mode) if mode.change != change::MODE);
+                    if left && writer.write_all(&[1]).is_err() {
+                        return;
+                    }
+                }
+            });
+        if spawned.is_err() {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        let condition = glib::IOCondition::IN | glib::IOCondition::HUP;
+        glib::unix_fd_add_local(reader.as_raw_fd(), condition, move |_, condition| {
+            let mut buffer = [0u8; 64];
+            while matches!((&reader).read(&mut buffer), Ok(read) if read > 0) {}
+            if let Some(sheet) = weak.upgrade() {
+                sheet.ended();
+            }
+            if condition.contains(glib::IOCondition::HUP) {
+                glib::ControlFlow::Break
+            } else {
+                glib::ControlFlow::Continue
+            }
+        });
+    }
+
+    fn ended(&self) {
+        if self.listening.take().is_some() {
+            self.choose(self.chosen.get());
+        }
     }
 
     fn fill(&self) {
@@ -464,16 +514,18 @@ impl Sheet {
     }
 
     fn stop(&self) {
-        if self.listening.take().is_some() {
-            self.mode("default");
-        }
+        self.leave();
         self.choose(self.chosen.get());
     }
 
-    pub fn close(&self) {
+    pub fn leave(&self) {
         if self.listening.take().is_some() {
             self.mode("default");
         }
+    }
+
+    pub fn close(&self) {
+        self.leave();
         self.window.destroy();
     }
 }
