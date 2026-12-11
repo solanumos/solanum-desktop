@@ -1,15 +1,15 @@
-window.dock.edge {
+window.dock.strip {
   background-color: transparent;
   box-shadow: none;
 }
 
 window.dock box.apps {
-  padding: 4px;
+  padding: 4px 4px 0;
 }
 
 window.dock button.app {
   margin: 0;
-  padding: 6px 6px 4px;
+  padding: 6px 6px 8px;
   border: none;
   background-color: transparent;
   color: var(--ink);

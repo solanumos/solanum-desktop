@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, gio, glib};
-use solanum_common::look::layer_shell::{Edge as Side, LayerShell};
+use solanum_common::look::layer_shell::LayerShell;
 use solanum_common::look::{self, Edge, Layer};
 use solanum_common::words::t;
 
@@ -32,7 +32,8 @@ pub struct Bar {
     pub output: String,
     window: gtk::ApplicationWindow,
     row: gtk::Box,
-    edge: gtk::DrawingArea,
+    strip: gtk::ApplicationWindow,
+    span: gtk::DrawingArea,
     tiles: RefCell<Vec<Tile>>,
     show: Show,
     screen: Cell<Screen>,
@@ -129,22 +130,26 @@ impl Bar {
     ) -> Rc<Bar> {
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Dock", &[])));
-        window.set_default_size(1, 1);
         look::layer(&window, Layer::Dock(Edge::Bottom), Some(monitor));
         look::reserve(&window, show == Show::Always);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.add_css_class("apps");
-        let edge = gtk::DrawingArea::new();
-        edge.set_draw_func(|_, _, _, _| {});
-        let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
-        inside.append(&row);
-        inside.append(&edge);
-        window.set_child(Some(&inside));
+        window.set_child(Some(&row));
+        let strip = gtk::ApplicationWindow::new(app);
+        strip.set_title(Some(&t("Dock's edge", &[])));
+        strip.set_default_size(1, 1);
+        look::layer(&strip, Layer::Dock(Edge::Bottom), Some(monitor));
+        strip.set_exclusive_zone(-1);
+        strip.add_css_class("strip");
+        let span = gtk::DrawingArea::new();
+        span.set_draw_func(|_, _, _, _| {});
+        strip.set_child(Some(&span));
         let bar = Rc::new(Bar {
             output,
             window,
             row,
-            edge,
+            strip,
+            span,
             tiles: RefCell::default(),
             show,
             screen: Cell::default(),
@@ -154,15 +159,9 @@ impl Bar {
         });
         let motion = gtk::EventControllerMotion::new();
         let weak = Rc::downgrade(&bar);
-        motion.connect_enter(move |_, x, _| {
+        motion.connect_enter(move |_, _, _| {
             if let Some(bar) = weak.upgrade() {
-                bar.reach(x);
-            }
-        });
-        let weak = Rc::downgrade(&bar);
-        motion.connect_motion(move |_, x, _| {
-            if let Some(bar) = weak.upgrade() {
-                bar.reach(x);
+                bar.stay();
             }
         });
         let weak = Rc::downgrade(&bar);
@@ -172,6 +171,16 @@ impl Bar {
             }
         });
         bar.window.add_controller(motion);
+        let reach = gtk::EventControllerMotion::new();
+        let weak = Rc::downgrade(&bar);
+        reach.connect_enter(move |_, _, _| {
+            if let Some(bar) = weak.upgrade() {
+                bar.hovered.set(true);
+                bar.apply();
+                bar.leave();
+            }
+        });
+        bar.strip.add_controller(reach);
         bar
     }
 
@@ -248,34 +257,18 @@ impl Bar {
                 wait.remove();
             }
         }
-        let edge = !up && !screen.full && self.show == Show::Auto;
-        self.window.set_anchor(Side::Left, edge);
-        self.window.set_anchor(Side::Right, edge);
-        self.row.set_visible(!edge);
-        self.edge.set_visible(edge);
-        class(&self.window, "edge", edge);
-        self.window.set_visible(up || edge);
+        let (_, wide, _, _) = self.window.measure(gtk::Orientation::Horizontal, -1);
+        self.span.set_content_width(wide);
+        self.window.set_visible(up);
+        self.strip
+            .set_visible(!up && !screen.full && self.show == Show::Auto);
     }
 
-    fn reach(&self, x: f64) {
+    fn stay(&self) {
         if let Some(wait) = self.wait.take() {
             wait.remove();
         }
-        if self.hovered.get() || !self.window.has_css_class("edge") {
-            self.hovered.set(true);
-            return;
-        }
-        let mut wide = 0;
-        let mut tile = self.row.first_child();
-        while let Some(button) = tile {
-            wide += button.measure(gtk::Orientation::Horizontal, -1).1;
-            tile = button.next_sibling();
-        }
-        let across = f64::from(self.window.width());
-        if (x - across / 2.0).abs() <= f64::from(wide) / 2.0 {
-            self.hovered.set(true);
-            self.apply();
-        }
+        self.hovered.set(true);
     }
 
     fn leave(self: &Rc<Self>) {
@@ -295,5 +288,6 @@ impl Bar {
 
     pub fn close(&self) {
         self.window.destroy();
+        self.strip.destroy();
     }
 }
