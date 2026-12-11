@@ -1,4 +1,5 @@
 mod desk;
+mod view;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,10 +11,16 @@ use solanum_common::look::{self, Layer};
 use solanum_common::sway::{Fallible, Sway};
 use solanum_common::words::t;
 
+use desk::Desk;
+use view::View;
+
 const ID: &str = "org.solanumos.Overview";
 
 struct Overview {
     window: gtk::ApplicationWindow,
+    size: (i32, i32),
+    desk: RefCell<Desk>,
+    view: RefCell<Option<View>>,
 }
 
 impl Overview {
@@ -27,11 +34,21 @@ impl Overview {
                 .flatten()
                 .find(|monitor| monitor.connector().as_deref() == desk.output.as_deref())
         });
+        let size = monitor.as_ref().map_or((1280, 720), |monitor| {
+            let area = monitor.geometry();
+            (area.width(), area.height())
+        });
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Overview", &[])));
         look::layer(&window, Layer::Overlay, monitor.as_ref());
-        let overview = Rc::new(Overview { window });
+        let overview = Rc::new(Overview {
+            window,
+            size,
+            desk: RefCell::new(desk),
+            view: RefCell::default(),
+        });
         overview.listen();
+        overview.build();
         overview.window.present();
         Ok(overview)
     }
@@ -56,6 +73,12 @@ impl Overview {
             }
         });
         self.window.add_controller(click);
+    }
+
+    fn build(self: &Rc<Self>) {
+        let view = View::build(&self.desk.borrow(), self.size);
+        self.window.set_child(Some(&view.root));
+        *self.view.borrow_mut() = Some(view);
     }
 
     fn close(&self) {

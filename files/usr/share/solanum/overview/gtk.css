@@ -1,3 +1,12 @@
 window.overlay {
   background-color: var(--paper);
 }
+
+.screen {
+  background-color: var(--raise);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.screen.current {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
