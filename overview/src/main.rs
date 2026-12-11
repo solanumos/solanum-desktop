@@ -1,3 +1,5 @@
+mod desk;
+
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -5,6 +7,7 @@ use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib};
 use solanum_common::look::{self, Layer};
+use solanum_common::sway::{Fallible, Sway};
 use solanum_common::words::t;
 
 const ID: &str = "org.solanumos.Overview";
@@ -14,14 +17,23 @@ struct Overview {
 }
 
 impl Overview {
-    fn open(app: &gtk::Application) -> Rc<Overview> {
+    fn open(app: &gtk::Application) -> Fallible<Rc<Overview>> {
+        let mut sway = Sway::connect()?;
+        let desk = desk::read(&mut sway)?;
+        let monitor = gdk::Display::default().and_then(|display| {
+            display
+                .monitors()
+                .iter::<gdk::Monitor>()
+                .flatten()
+                .find(|monitor| monitor.connector().as_deref() == desk.output.as_deref())
+        });
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Overview", &[])));
-        look::layer(&window, Layer::Overlay, None);
+        look::layer(&window, Layer::Overlay, monitor.as_ref());
         let overview = Rc::new(Overview { window });
         overview.listen();
         overview.window.present();
-        overview
+        Ok(overview)
     }
 
     fn listen(self: &Rc<Self>) {
@@ -61,7 +73,10 @@ fn main() -> glib::ExitCode {
             overview.close();
             return;
         }
-        *open.borrow_mut() = Some(Overview::open(app));
+        match Overview::open(app) {
+            Ok(overview) => *open.borrow_mut() = Some(overview),
+            Err(error) => log::error(format_args!("Sway can't be reached: {error}")),
+        }
     });
     app.run()
 }
