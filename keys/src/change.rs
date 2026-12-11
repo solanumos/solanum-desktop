@@ -4,6 +4,7 @@ use std::io::{self, Write};
 use solanum_common::look::gtk::gdk;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::paths;
+use solanum_common::run::Limit;
 use solanum_common::sway::Binding;
 
 pub const MODE: &str = "solanum-keys";
@@ -90,7 +91,72 @@ fn flags(binding: &Binding) -> String {
     flags
 }
 
+fn canon(kind: &str, keys: &str) -> String {
+    let mut parts: Vec<&str> = keys.split('+').collect();
+    let key = parts.pop().unwrap_or_default();
+    let held: Vec<&str> = parts
+        .iter()
+        .map(|part| match *part {
+            "Mod4" => "Super",
+            "Control" => "Ctrl",
+            "Mod1" => "Alt",
+            other => other,
+        })
+        .collect();
+    let key = match (kind, key.parse::<u32>()) {
+        ("bindcode", Ok(19)) => String::from("0"),
+        ("bindcode", Ok(code @ 10..=18)) => (code - 9).to_string(),
+        ("bindcode", Ok(49)) => String::from("`"),
+        ("bindcode", _) => format!("code {key}"),
+        _ if key.starts_with("Super_") => String::from("Super"),
+        _ => {
+            let mut letters = key.chars();
+            letters
+                .next()
+                .map(|first| first.to_uppercase().chain(letters).collect())
+                .unwrap_or_default()
+        }
+    };
+    let mut words: Vec<&str> = ["Super", "Ctrl", "Alt", "Shift"]
+        .into_iter()
+        .filter(|word| held.contains(word))
+        .collect();
+    for part in &held {
+        if !words.contains(part) {
+            words.push(part);
+        }
+    }
+    words.push(&key);
+    words.join("+")
+}
+
+fn written(binding: &Binding) -> Option<(String, String)> {
+    let config = format!("{}/desktop/config", paths::SHARE);
+    let output = Limit::secs(10)
+        .most(16 << 20)
+        .env("WLR_BACKENDS", "headless")
+        .env("WLR_LIBINPUT_NO_DEVICES", "1")
+        .capture("sway", &["-C", "-d", "-c", &config])
+        .ok()?;
+    let log = String::from_utf8_lossy(&output.stderr);
+    let chord = base(&binding.chord);
+    log.lines()
+        .filter_map(|line| {
+            let (before, after) = line.split_once(" - Bound ")?;
+            let kind = before.rsplit(' ').next()?;
+            let (keys, rest) = after.split_once(" to command `")?;
+            let command = rest.rsplit_once("` for device")?.0;
+            let same = command == binding.command && canon(kind, keys) == chord;
+            (same && matches!(kind, "bindsym" | "bindcode"))
+                .then(|| (kind.to_string(), keys.to_string()))
+        })
+        .last()
+}
+
 fn unbind(binding: &Binding) -> String {
+    if let Some((kind, keys)) = written(binding) {
+        return format!("un{kind}{} {keys}", flags(binding));
+    }
     let chord = base(&binding.chord);
     let (held, key) = chord.rsplit_once('+').unwrap_or(("", chord));
     let code = match key {
