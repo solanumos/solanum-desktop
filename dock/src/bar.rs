@@ -259,9 +259,9 @@ impl Bar {
         }
         let (_, wide, _, _) = self.window.measure(gtk::Orientation::Horizontal, -1);
         self.span.set_content_width(wide);
-        self.window.set_visible(up);
         self.strip
-            .set_visible(!up && !screen.full && self.show == Show::Auto);
+            .set_visible(!screen.full && self.show == Show::Auto);
+        self.window.set_visible(up);
     }
 
     fn stay(&self) {
