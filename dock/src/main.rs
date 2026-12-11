@@ -15,7 +15,7 @@ use solanum_common::{log, look, run};
 
 use apps::{App, Entries};
 use bar::{Act, Bar, Heard};
-use settings::Settings;
+use settings::{Settings, Show};
 
 const ID: &str = "org.solanumos.Dock";
 
@@ -105,7 +105,8 @@ impl Dock {
                     dock.act(&act);
                 }
             });
-            bars.push(Bar::new(&self.app, &monitor, output.into(), heard));
+            let show = self.settings.show;
+            bars.push(Bar::new(&self.app, &monitor, output.into(), show, heard));
         }
         *self.bars.borrow_mut() = bars;
         self.refresh();
@@ -148,6 +149,9 @@ fn begin(app: &gtk::Application, sway: Sway, settings: Settings) {
 fn main() -> glib::ExitCode {
     log::start("dock");
     let settings = Settings::load();
+    if settings.show == Show::Off {
+        return glib::ExitCode::SUCCESS;
+    }
     let sway = match Sway::connect() {
         Ok(sway) => sway,
         Err(error) => {

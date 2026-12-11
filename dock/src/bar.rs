@@ -10,6 +10,7 @@ use solanum_common::words::t;
 
 use crate::apps::App;
 use crate::desk::Screen;
+use crate::settings::Show;
 
 const WAIT: Duration = Duration::from_millis(400);
 const MARKS: usize = 3;
@@ -33,6 +34,7 @@ pub struct Bar {
     row: gtk::Box,
     edge: gtk::DrawingArea,
     tiles: RefCell<Vec<Tile>>,
+    show: Show,
     screen: Cell<Screen>,
     hovered: Cell<bool>,
     wait: RefCell<Option<glib::SourceId>>,
@@ -122,6 +124,7 @@ impl Bar {
         app: &gtk::Application,
         monitor: &gdk::Monitor,
         output: String,
+        show: Show,
         heard: Heard,
     ) -> Rc<Bar> {
         let window = gtk::ApplicationWindow::new(app);
@@ -129,6 +132,7 @@ impl Bar {
         window.set_default_size(1, 1);
         look::layer(&window, Layer::Dock(Edge::Bottom), Some(monitor));
         window.set_keyboard_mode(KeyboardMode::None);
+        look::reserve(&window, show == Show::Always);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.add_css_class("apps");
         let edge = gtk::DrawingArea::new();
@@ -143,6 +147,7 @@ impl Bar {
             row,
             edge,
             tiles: RefCell::default(),
+            show,
             screen: Cell::default(),
             hovered: Cell::new(false),
             wait: RefCell::default(),
@@ -232,14 +237,19 @@ impl Bar {
 
     fn apply(&self) {
         let screen = self.screen.get();
-        let up = !screen.full && (screen.empty || self.hovered.get());
+        let up = !screen.full
+            && match self.show {
+                Show::Always => true,
+                Show::Auto => screen.empty || self.hovered.get(),
+                Show::Off => false,
+            };
         if !up {
             self.hovered.set(false);
             if let Some(wait) = self.wait.take() {
                 wait.remove();
             }
         }
-        let edge = !up && !screen.full;
+        let edge = !up && !screen.full && self.show == Show::Auto;
         self.window.set_anchor(Side::Left, edge);
         self.window.set_anchor(Side::Right, edge);
         self.row.set_visible(!edge);
