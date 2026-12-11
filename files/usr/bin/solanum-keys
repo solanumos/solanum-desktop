@@ -20,7 +20,7 @@ expand() {
       pattern+="$rest"
       [[ $pattern == /* ]] || pattern="${file%/*}/$pattern"
       while IFS= read -r path; do
-        real="$(readlink -f "$path")"
+        real="$(readlink -e -- "$path")" || continue
         if [[ -f $real && -r $real && -z ${seen[$real]:-} ]]; then
           seen[$real]=1
           expand "$path" $((depth + 1))
