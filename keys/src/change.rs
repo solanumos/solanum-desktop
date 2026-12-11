@@ -1,5 +1,10 @@
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
+
 use solanum_common::look::gtk::gdk;
 use solanum_common::look::gtk::prelude::*;
+use solanum_common::paths;
+use solanum_common::sway::Binding;
 
 pub const MODE: &str = "solanum-keys";
 const HELD: [(gdk::ModifierType, &str); 4] = [
@@ -72,4 +77,57 @@ pub fn heard(display: &gdk::Display, key: gdk::Key, code: u32, state: gdk::Modif
 
 pub fn base(chord: &str) -> &str {
     chord.split(" (").next().unwrap_or(chord)
+}
+
+fn flags(binding: &Binding) -> String {
+    let mut flags = String::new();
+    if binding.locked {
+        flags.push_str(" --locked");
+    }
+    if binding.chord.ends_with(" (release)") {
+        flags.push_str(" --release");
+    }
+    flags
+}
+
+fn unbind(binding: &Binding) -> String {
+    let chord = base(&binding.chord);
+    let (held, key) = chord.rsplit_once('+').unwrap_or(("", chord));
+    let code = match key {
+        "0" => Some(19),
+        "`" => Some(49),
+        _ => key
+            .parse::<u32>()
+            .ok()
+            .filter(|digit| (1..=9).contains(digit))
+            .map(|digit| digit + 9)
+            .or_else(|| key.strip_prefix("code ").and_then(|code| code.parse().ok())),
+    };
+    let (kind, key) = match code {
+        Some(code) => ("unbindcode", code.to_string()),
+        None => ("unbindsym", key.to_string()),
+    };
+    let keys = if held.is_empty() {
+        key
+    } else {
+        format!("{held}+{key}")
+    };
+    format!("{kind}{} {keys}", flags(binding))
+}
+
+pub fn save(binding: &Binding, chord: &str) -> io::Result<()> {
+    let folder = paths::yours("sway");
+    fs::create_dir_all(&folder)?;
+    let mut file = OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(folder.join("keys.conf"))?;
+    writeln!(file, "{}", unbind(binding))?;
+    writeln!(file, "#: {}", binding.name)?;
+    writeln!(
+        file,
+        "bindsym --no-warn{} {chord} {}",
+        flags(binding),
+        binding.command
+    )
 }

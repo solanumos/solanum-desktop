@@ -447,6 +447,16 @@ impl Sheet {
             return;
         }
         self.stop();
+        if let Err(error) = change::save(binding, chord) {
+            log::warn(format_args!("keys.conf: {error}"));
+            self.locked
+                .set_text(&t("Your keys file can't be written: %s", &[&error]));
+            return;
+        }
+        if let Err(error) = self.sway.borrow_mut().run("reload") {
+            log::warn(format_args!("reload: {error}"));
+        }
+        self.close();
     }
 
     fn stop(&self) {
