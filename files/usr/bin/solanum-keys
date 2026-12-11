@@ -23,7 +23,7 @@ expand() {
         real="$(readlink -e -- "$path")" || continue
         if [[ -f $real && -r $real && -z ${seen[$real]:-} ]]; then
           seen[$real]=1
-          expand "$path" $((depth + 1))
+          expand "$real" $((depth + 1))
         fi
       done < <(compgen -G "$pattern" | LC_ALL=C sort || true)
     else
