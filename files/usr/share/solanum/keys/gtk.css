@@ -1,0 +1,7 @@
+window.overlay {
+  background-color: var(--paper);
+}
+
+.sheet {
+  margin: 48px;
+}
