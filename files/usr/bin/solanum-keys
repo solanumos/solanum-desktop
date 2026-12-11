@@ -7,6 +7,7 @@ expand() {
   local file="$1" depth="$2" line pattern rest name path real
   local words='^([^${}|&;<>()`]|[$][A-Za-z_]|[$][{][A-Za-z_][A-Za-z0-9_]*[}]|[$][^[0-9$?#*@!{}|&;<>()`A-Za-z_-])*$'
   while IFS= read -r line || [[ -n $line ]]; do
+    line="${line%$'\r'}"
     if ((depth < 10)) && [[ $line =~ ^[[:space:]]*include[[:space:]]+(.*[^[:space:]]) ]]; then
       rest="${BASH_REMATCH[1]}"
       rest="${rest#[\"\']}"
