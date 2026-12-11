@@ -3,10 +3,13 @@ mod spots;
 
 use std::collections::HashMap;
 use std::process::ExitCode;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread;
 
 use solanum_common::log;
-use solanum_common::pixels::{self, Act, Canvas, Input, Place, Program, Screen, Surface};
-use solanum_common::sway::{self, Fallible, GAP, Node, NodeType, Rect, Sway};
+use solanum_common::pixels::{self, Act, Canvas, Input, Place, Program, Screen, Sender, Surface};
+use solanum_common::sway::ipc::{WindowChange, WorkspaceChange};
+use solanum_common::sway::{self, Event, EventType, Fallible, GAP, Node, NodeType, Rect, Sway};
 
 use settings::Settings;
 use spots::Spot;
@@ -41,9 +44,50 @@ fn floating(node: &Node, found: &mut HashMap<i64, Rect>) {
     }
 }
 
+#[derive(Default)]
+struct Inbox {
+    events: Vec<Event>,
+    gone: bool,
+    ping: Option<Sender<()>>,
+}
+
+fn inbox(inbox: &Mutex<Inbox>) -> MutexGuard<'_, Inbox> {
+    inbox.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn listen(sway: &Sway, shared: &Arc<Mutex<Inbox>>) -> Fallible<()> {
+    let kinds = [
+        EventType::Window,
+        EventType::Workspace,
+        EventType::Output,
+        EventType::Binding,
+    ];
+    let events = sway.events(&kinds)?;
+    let shared = Arc::clone(shared);
+    thread::Builder::new()
+        .name(String::from("edges-events"))
+        .spawn(move || {
+            for event in events {
+                let mut held = inbox(&shared);
+                held.events.push(event);
+                if let Some(ping) = &held.ping {
+                    ping.send(());
+                }
+            }
+            let mut held = inbox(&shared);
+            held.gone = true;
+            if let Some(ping) = &held.ping {
+                ping.send(());
+            }
+        })?;
+    Ok(())
+}
+
 struct Edges {
     sway: Sway,
     settings: Settings,
+    inbox: Arc<Mutex<Inbox>>,
+    gone: bool,
     screens: Vec<Screen>,
     spots: HashMap<String, Vec<Spot>>,
     seen: HashMap<i64, Rect>,
@@ -51,15 +95,58 @@ struct Edges {
 
 impl Edges {
     fn new() -> Fallible<Edges> {
+        let sway = Sway::connect()?;
+        let inbox = Arc::new(Mutex::new(Inbox::default()));
+        listen(&sway, &inbox)?;
         let mut edges = Edges {
-            sway: Sway::connect()?,
+            sway,
             settings: Settings::load(),
+            inbox,
+            gone: false,
             screens: Vec::new(),
             spots: HashMap::new(),
             seen: HashMap::new(),
         };
         edges.look()?;
         Ok(edges)
+    }
+
+    fn refresh(&mut self) -> Fallible<()> {
+        let events = {
+            let mut held = inbox(&self.inbox);
+            self.gone = held.gone;
+            std::mem::take(&mut held.events)
+        };
+        let relevant = events.iter().any(|event| match event {
+            Event::Window(event) => matches!(
+                event.change,
+                WindowChange::New
+                    | WindowChange::Close
+                    | WindowChange::Focus
+                    | WindowChange::Floating
+                    | WindowChange::FullscreenMode
+            ),
+            Event::Workspace(event) => {
+                matches!(
+                    event.change,
+                    WorkspaceChange::Move | WorkspaceChange::Reload
+                )
+            }
+            Event::Output(_) | Event::Binding(_) => true,
+            _ => false,
+        });
+        if relevant { self.look() } else { Ok(()) }
+    }
+
+    fn wake(&mut self) -> Act {
+        match self.refresh() {
+            _ if self.gone => Act::QUIT,
+            Ok(()) => Act::NONE,
+            Err(error) => {
+                log::warn(format_args!("Sway's tree can't be read: {error}"));
+                Act::NONE
+            }
+        }
     }
 
     fn look(&mut self) -> Fallible<()> {
@@ -134,6 +221,11 @@ impl Program for Edges {
         canvas.clear();
     }
 
+    fn start(&mut self, sender: Sender<()>) -> Act {
+        inbox(&self.inbox).ping = Some(sender);
+        self.wake()
+    }
+
     fn surfaces(&mut self, screen: &Screen, screens: &[Screen]) -> Vec<Surface> {
         self.screens = screens.to_vec();
         let spots = spots::strips(screen, screens);
@@ -150,6 +242,10 @@ impl Program for Edges {
         }
         Act::NONE
     }
+
+    fn message(&mut self, (): ()) -> Act {
+        self.wake()
+    }
 }
 
 fn main() -> ExitCode {
@@ -162,10 +258,8 @@ fn main() -> ExitCode {
         }
     };
     match pixels::layers("solanum-edges", edges) {
-        Ok(()) => ExitCode::SUCCESS,
-        Err(error) => {
-            log::error(format_args!("the edges can't be shown: {error}"));
-            ExitCode::FAILURE
-        }
+        Ok(()) => log::error("Sway's events stopped"),
+        Err(error) => log::error(format_args!("the edges can't be shown: {error}")),
     }
+    ExitCode::FAILURE
 }
