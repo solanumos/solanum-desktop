@@ -1,3 +1,8 @@
+window.dock.edge {
+  background-color: transparent;
+  box-shadow: none;
+}
+
 window.dock box.apps {
   padding: 4px;
 }

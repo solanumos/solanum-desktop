@@ -1,15 +1,17 @@
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, gio, glib};
-use solanum_common::look::layer_shell::{KeyboardMode, LayerShell};
+use solanum_common::look::layer_shell::{Edge as Side, KeyboardMode, LayerShell};
 use solanum_common::look::{self, Edge, Layer};
 use solanum_common::words::t;
 
 use crate::apps::App;
 use crate::desk::Screen;
 
+const WAIT: Duration = Duration::from_millis(400);
 const MARKS: usize = 3;
 
 pub enum Act {
@@ -29,7 +31,11 @@ pub struct Bar {
     pub output: String,
     window: gtk::ApplicationWindow,
     row: gtk::Box,
+    edge: gtk::DrawingArea,
     tiles: RefCell<Vec<Tile>>,
+    screen: Cell<Screen>,
+    hovered: Cell<bool>,
+    wait: RefCell<Option<glib::SourceId>>,
     heard: Heard,
 }
 
@@ -117,7 +123,7 @@ impl Bar {
         monitor: &gdk::Monitor,
         output: String,
         heard: Heard,
-    ) -> Bar {
+    ) -> Rc<Bar> {
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Dock", &[])));
         window.set_default_size(1, 1);
@@ -125,14 +131,44 @@ impl Bar {
         window.set_keyboard_mode(KeyboardMode::None);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.add_css_class("apps");
-        window.set_child(Some(&row));
-        Bar {
+        let edge = gtk::DrawingArea::new();
+        edge.set_draw_func(|_, _, _, _| {});
+        let inside = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        inside.append(&row);
+        inside.append(&edge);
+        window.set_child(Some(&inside));
+        let bar = Rc::new(Bar {
             output,
             window,
             row,
+            edge,
             tiles: RefCell::default(),
+            screen: Cell::default(),
+            hovered: Cell::new(false),
+            wait: RefCell::default(),
             heard,
-        }
+        });
+        let motion = gtk::EventControllerMotion::new();
+        let weak = Rc::downgrade(&bar);
+        motion.connect_enter(move |_, x, _| {
+            if let Some(bar) = weak.upgrade() {
+                bar.reach(x);
+            }
+        });
+        let weak = Rc::downgrade(&bar);
+        motion.connect_motion(move |_, x, _| {
+            if let Some(bar) = weak.upgrade() {
+                bar.reach(x);
+            }
+        });
+        let weak = Rc::downgrade(&bar);
+        motion.connect_leave(move |_| {
+            if let Some(bar) = weak.upgrade() {
+                bar.leave();
+            }
+        });
+        bar.window.add_controller(motion);
+        bar
     }
 
     pub fn show(&self, apps: &[App]) {
@@ -190,7 +226,62 @@ impl Bar {
     }
 
     pub fn place(&self, screen: Screen) {
-        self.window.set_visible(screen.empty && !screen.full);
+        self.screen.set(screen);
+        self.apply();
+    }
+
+    fn apply(&self) {
+        let screen = self.screen.get();
+        let up = !screen.full && (screen.empty || self.hovered.get());
+        if !up {
+            self.hovered.set(false);
+            if let Some(wait) = self.wait.take() {
+                wait.remove();
+            }
+        }
+        let edge = !up && !screen.full;
+        self.window.set_anchor(Side::Left, edge);
+        self.window.set_anchor(Side::Right, edge);
+        self.row.set_visible(!edge);
+        self.edge.set_visible(edge);
+        class(&self.window, "edge", edge);
+        self.window.set_visible(up || edge);
+    }
+
+    fn reach(&self, x: f64) {
+        if let Some(wait) = self.wait.take() {
+            wait.remove();
+        }
+        if self.hovered.get() || !self.window.has_css_class("edge") {
+            self.hovered.set(true);
+            return;
+        }
+        let mut wide = 0;
+        let mut tile = self.row.first_child();
+        while let Some(button) = tile {
+            wide += button.measure(gtk::Orientation::Horizontal, -1).1;
+            tile = button.next_sibling();
+        }
+        let across = f64::from(self.window.width());
+        if (x - across / 2.0).abs() <= f64::from(wide) / 2.0 {
+            self.hovered.set(true);
+            self.apply();
+        }
+    }
+
+    fn leave(self: &Rc<Self>) {
+        if let Some(wait) = self.wait.take() {
+            wait.remove();
+        }
+        let weak = Rc::downgrade(self);
+        let wait = glib::timeout_add_local_once(WAIT, move || {
+            if let Some(bar) = weak.upgrade() {
+                bar.wait.take();
+                bar.hovered.set(false);
+                bar.apply();
+            }
+        });
+        *self.wait.borrow_mut() = Some(wait);
     }
 
     pub fn close(&self) {

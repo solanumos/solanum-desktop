@@ -26,7 +26,7 @@ struct Dock {
     entries: RefCell<Entries>,
     apps: RefCell<Vec<App>>,
     last: RefCell<HashMap<String, i64>>,
-    bars: RefCell<Vec<Bar>>,
+    bars: RefCell<Vec<Rc<Bar>>>,
 }
 
 impl Dock {
