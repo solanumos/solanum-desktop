@@ -1,7 +1,7 @@
 use std::cell::RefCell;
 
 use solanum_common::look::gtk::prelude::*;
-use solanum_common::look::gtk::{self, gdk};
+use solanum_common::look::gtk::{self, gdk, gio};
 use solanum_common::look::layer_shell::{KeyboardMode, LayerShell};
 use solanum_common::look::{self, Edge, Layer};
 use solanum_common::words::t;
@@ -19,7 +19,19 @@ pub struct Bar {
     tiles: RefCell<Vec<Tile>>,
 }
 
-fn picture(app: &App) -> gtk::Widget {
+fn picture(app: &App, display: &gdk::Display) -> gtk::Widget {
+    let theme = gtk::IconTheme::for_display(display);
+    let icon = app
+        .entry
+        .as_ref()
+        .and_then(|entry| entry.icon.as_deref())
+        .and_then(|icon| gio::Icon::for_string(icon).ok())
+        .filter(|icon| theme.has_gicon(icon));
+    if let Some(icon) = icon {
+        let image = gtk::Image::from_gicon(&icon);
+        image.set_pixel_size(32);
+        return image.upcast();
+    }
     let letter: String = app
         .name
         .chars()
@@ -83,7 +95,8 @@ impl Bar {
         button.add_css_class("app");
         button.set_tooltip_text(Some(&app.name));
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        inside.append(&picture(app));
+        let display = WidgetExt::display(&self.window);
+        inside.append(&picture(app, &display));
         button.set_child(Some(&inside));
         self.row.append(&button);
         Tile {

@@ -10,6 +10,7 @@ use solanum_common::look::gtk::{self, gdk, glib};
 use solanum_common::sway::Sway;
 use solanum_common::{log, look};
 
+use apps::Entries;
 use bar::Bar;
 
 const ID: &str = "org.solanumos.Dock";
@@ -17,6 +18,7 @@ const ID: &str = "org.solanumos.Dock";
 struct Dock {
     app: gtk::Application,
     sway: RefCell<Sway>,
+    entries: RefCell<Entries>,
     bars: RefCell<Vec<Bar>>,
 }
 
@@ -29,7 +31,7 @@ impl Dock {
                 return;
             }
         };
-        let apps = apps::group(&desk.windows);
+        let apps = apps::group(&mut self.entries.borrow_mut(), &desk.windows);
         for bar in self.bars.borrow().iter() {
             bar.show(&apps);
         }
@@ -56,6 +58,7 @@ fn begin(app: &gtk::Application, sway: Sway) {
     let dock = Rc::new(Dock {
         app: app.clone(),
         sway: RefCell::new(sway),
+        entries: RefCell::default(),
         bars: RefCell::default(),
     });
     if let Some(display) = gdk::Display::default() {
