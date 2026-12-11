@@ -39,7 +39,26 @@ fn main() -> glib::ExitCode {
     log::start("keys");
     let app = gtk::Application::builder().application_id(ID).build();
     look::start(&app, "keys");
-    let open: RefCell<Option<Rc<Sheet>>> = RefCell::default();
+    let open: Rc<RefCell<Option<Rc<Sheet>>>> = Rc::default();
+    let held = open.clone();
+    app.connect_startup(move |app| {
+        for signal in [libc::SIGHUP, libc::SIGINT, libc::SIGTERM] {
+            let (app, held) = (app.clone(), held.clone());
+            glib::unix_signal_add_local(signal, move || {
+                if let Some(sheet) = held.borrow().as_ref() {
+                    sheet.close();
+                }
+                app.quit();
+                glib::ControlFlow::Break
+            });
+        }
+    });
+    let held = open.clone();
+    app.connect_shutdown(move |_| {
+        if let Some(sheet) = held.borrow().as_ref() {
+            sheet.leave();
+        }
+    });
     app.connect_activate(move |app| {
         if let Some(sheet) = open.borrow().as_ref() {
             sheet.close();
