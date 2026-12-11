@@ -434,6 +434,10 @@ impl Sheet {
     fn take(&self, at: usize, chord: &str) {
         self.board.show(chord);
         let binding = &self.items[at].binding;
+        if change::base(&binding.chord) == chord {
+            self.stop();
+            return;
+        }
         let clash = self.items.iter().enumerate().find(|(each, item)| {
             *each != at
                 && item.binding.locked == binding.locked
