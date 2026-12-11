@@ -1,7 +1,8 @@
 use std::cell::RefCell;
+use std::rc::Rc;
 
 use solanum_common::look::gtk::prelude::*;
-use solanum_common::look::gtk::{self, gdk, gio};
+use solanum_common::look::gtk::{self, gdk, gio, glib};
 use solanum_common::look::layer_shell::{KeyboardMode, LayerShell};
 use solanum_common::look::{self, Edge, Layer};
 use solanum_common::words::t;
@@ -9,6 +10,13 @@ use solanum_common::words::t;
 use crate::apps::App;
 
 const MARKS: usize = 3;
+
+pub enum Act {
+    Press(String),
+    Scroll(String, i32),
+}
+
+pub type Heard = Rc<dyn Fn(Act)>;
 
 struct Tile {
     key: String,
@@ -20,6 +28,7 @@ pub struct Bar {
     window: gtk::ApplicationWindow,
     row: gtk::Box,
     tiles: RefCell<Vec<Tile>>,
+    heard: Heard,
 }
 
 fn class(widget: &impl IsA<gtk::Widget>, name: &str, on: bool) {
@@ -98,7 +107,7 @@ impl Tile {
 }
 
 impl Bar {
-    pub fn new(app: &gtk::Application, monitor: &gdk::Monitor) -> Bar {
+    pub fn new(app: &gtk::Application, monitor: &gdk::Monitor, heard: Heard) -> Bar {
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Dock", &[])));
         window.set_default_size(1, 1);
@@ -112,6 +121,7 @@ impl Bar {
             window,
             row,
             tiles: RefCell::default(),
+            heard,
         }
     }
 
@@ -148,6 +158,19 @@ impl Bar {
         marks.set_halign(gtk::Align::Center);
         inside.append(&marks);
         button.set_child(Some(&inside));
+        let (heard, key) = (Rc::clone(&self.heard), app.key.clone());
+        button.connect_clicked(move |_| heard(Act::Press(key.clone())));
+        let flags =
+            gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE;
+        let scroll = gtk::EventControllerScroll::new(flags);
+        let (heard, key) = (Rc::clone(&self.heard), app.key.clone());
+        scroll.connect_scroll(move |_, _, dy| {
+            if dy != 0.0 {
+                heard(Act::Scroll(key.clone(), if dy > 0.0 { 1 } else { -1 }));
+            }
+            glib::Propagation::Stop
+        });
+        button.add_controller(scroll);
         self.row.append(&button);
         Tile {
             key: app.key.clone(),

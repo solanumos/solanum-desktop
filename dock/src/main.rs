@@ -4,15 +4,16 @@ mod desk;
 mod events;
 
 use std::cell::RefCell;
+use std::collections::HashMap;
 use std::rc::Rc;
 
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib};
 use solanum_common::sway::Sway;
-use solanum_common::{log, look};
+use solanum_common::{log, look, run};
 
-use apps::Entries;
-use bar::Bar;
+use apps::{App, Entries};
+use bar::{Act, Bar, Heard};
 
 const ID: &str = "org.solanumos.Dock";
 
@@ -20,6 +21,8 @@ struct Dock {
     app: gtk::Application,
     sway: RefCell<Sway>,
     entries: RefCell<Entries>,
+    apps: RefCell<Vec<App>>,
+    last: RefCell<HashMap<String, i64>>,
     bars: RefCell<Vec<Bar>>,
 }
 
@@ -33,12 +36,53 @@ impl Dock {
             }
         };
         let apps = apps::group(&mut self.entries.borrow_mut(), &desk.windows);
+        let mut last = self.last.borrow_mut();
+        for app in &apps {
+            if let Some(at) = app.focused() {
+                last.insert(app.key.clone(), app.windows[at].id);
+            }
+        }
         for bar in self.bars.borrow().iter() {
             bar.show(&apps);
         }
+        *self.apps.borrow_mut() = apps;
     }
 
-    fn place(&self) {
+    fn act(&self, act: &Act) {
+        let (key, step) = match act {
+            Act::Press(key) => (key, 0),
+            Act::Scroll(key, step) => (key, *step),
+        };
+        let apps = self.apps.borrow();
+        let Some(app) = apps.iter().find(|app| &app.key == key) else {
+            return;
+        };
+        if app.windows.is_empty() {
+            if let (Act::Press(_), Some(entry)) = (act, &app.entry) {
+                if let Err(error) = run::detach("gtk-launch", &[&entry.id]) {
+                    log::warn(format_args!("{} couldn't start: {error}", entry.id));
+                }
+            }
+            return;
+        }
+        let count = app.windows.len();
+        let last = self.last.borrow().get(key).copied();
+        let at = match app.focused() {
+            Some(at) if step == 0 => (at + 1) % count,
+            Some(at) => (at + count).wrapping_add_signed(step as isize) % count,
+            None => app
+                .windows
+                .iter()
+                .position(|window| Some(window.id) == last)
+                .unwrap_or(0),
+        };
+        let command = format!("[con_id={}] focus", app.windows[at].id);
+        if let Err(error) = self.sway.borrow_mut().run(&command) {
+            log::warn(format_args!("{command}: {error}"));
+        }
+    }
+
+    fn place(self: &Rc<Self>) {
         for bar in self.bars.take() {
             bar.close();
         }
@@ -47,7 +91,13 @@ impl Dock {
         };
         let mut bars = Vec::new();
         for monitor in display.monitors().iter::<gdk::Monitor>().flatten() {
-            bars.push(Bar::new(&self.app, &monitor));
+            let weak = Rc::downgrade(self);
+            let heard: Heard = Rc::new(move |act| {
+                if let Some(dock) = weak.upgrade() {
+                    dock.act(&act);
+                }
+            });
+            bars.push(Bar::new(&self.app, &monitor, heard));
         }
         *self.bars.borrow_mut() = bars;
         self.refresh();
@@ -60,6 +110,8 @@ fn begin(app: &gtk::Application, sway: Sway) {
         app: app.clone(),
         sway: RefCell::new(sway),
         entries: RefCell::default(),
+        apps: RefCell::default(),
+        last: RefCell::default(),
         bars: RefCell::default(),
     });
     let (kept, quit) = (Rc::clone(&dock), app.clone());
