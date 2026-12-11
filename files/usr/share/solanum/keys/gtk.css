@@ -5,3 +5,11 @@ window.overlay {
 .sheet {
   margin: 48px;
 }
+
+list.keys {
+  background-color: transparent;
+}
+
+list.keys row {
+  padding: 4px 8px;
+}

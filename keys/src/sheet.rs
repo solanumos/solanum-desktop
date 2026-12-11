@@ -1,9 +1,14 @@
 use std::rc::Rc;
 
 use solanum_common::look::gtk::prelude::*;
-use solanum_common::look::gtk::{self, gdk, glib};
+use solanum_common::look::gtk::{self, gdk, glib, pango};
 use solanum_common::look::{self, Layer};
+use solanum_common::sway::{self, Binding};
 use solanum_common::words::t;
+
+struct Item {
+    binding: Binding,
+}
 
 pub struct Sheet {
     window: gtk::ApplicationWindow,
@@ -15,8 +20,42 @@ fn label(text: &str, class: &str) -> gtk::Label {
     label
 }
 
+fn keys(chord: &str) -> gtk::Box {
+    let keys = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+    for part in chord.split('+') {
+        keys.append(&label(part, "key"));
+    }
+    keys
+}
+
+fn row(item: &Item, sizes: &gtk::SizeGroup) -> gtk::ListBoxRow {
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    let chord = keys(&item.binding.chord);
+    sizes.add_widget(&chord);
+    line.append(&chord);
+    let name = gtk::Label::new(Some(&item.binding.name));
+    name.set_xalign(0.0);
+    name.set_hexpand(true);
+    name.set_ellipsize(pango::EllipsizeMode::End);
+    line.append(&name);
+    if item.binding.locked {
+        line.append(&label(&t("Lock screen", &[]), "hint"));
+    }
+    let row = gtk::ListBoxRow::new();
+    row.set_child(Some(&line));
+    row.update_property(&[
+        gtk::accessible::Property::Label(&item.binding.name),
+        gtk::accessible::Property::Description(&item.binding.chord),
+    ]);
+    row
+}
+
 impl Sheet {
     pub fn open(app: &gtk::Application) -> Rc<Sheet> {
+        let items: Vec<Item> = sway::bindings()
+            .into_iter()
+            .map(|binding| Item { binding })
+            .collect();
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Keys", &[])));
         look::layer(&window, Layer::Overlay, None);
@@ -25,6 +64,26 @@ impl Sheet {
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
         top.append(&label(&t("Keys", &[]), "title"));
         root.append(&top);
+        let middle = gtk::Box::new(gtk::Orientation::Horizontal, 32);
+        middle.set_vexpand(true);
+        let list = gtk::ListBox::new();
+        list.add_css_class("keys");
+        let order = 0..items.len();
+        let sizes = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
+        let mut rows = Vec::new();
+        for at in order {
+            let row = row(&items[at], &sizes);
+            list.append(&row);
+            rows.push((at, row));
+        }
+        let scrolled = gtk::ScrolledWindow::builder()
+            .child(&list)
+            .hexpand(true)
+            .vexpand(true)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .build();
+        middle.append(&scrolled);
+        root.append(&middle);
         window.set_child(Some(&root));
         let sheet = Rc::new(Sheet { window });
         sheet.listen();
