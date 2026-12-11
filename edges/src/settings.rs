@@ -1,3 +1,5 @@
+use std::time::Duration;
+
 use solanum_common::config::Conf;
 
 use crate::spots::Corner;
@@ -23,6 +25,7 @@ fn key(corner: Corner) -> &'static str {
 
 pub struct Settings {
     pub top: &'static str,
+    pub wait: Duration,
     pub full_screen: bool,
     actions: [Option<Action>; 4],
 }
@@ -42,6 +45,7 @@ impl Settings {
                 Some("half") => "top",
                 _ => "full",
             },
+            wait: Duration::from_millis(conf.number("hot_corner_wait", 150..=1000).unwrap_or(300)),
             full_screen: conf.yes("hot_corner_fullscreen").unwrap_or(false),
             actions: Corner::ALL.map(action),
         }

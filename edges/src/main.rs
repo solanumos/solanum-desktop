@@ -7,16 +7,19 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
+use std::time::Duration;
 
-use solanum_common::log;
 use solanum_common::pixels::{self, Act, Canvas, Input, Place, Program, Screen, Sender, Surface};
 use solanum_common::sway::ipc::{WindowChange, WorkspaceChange};
 use solanum_common::sway::{
     self, Event, EventType, Fallible, GAP, Node, NodeType, Rect, Sway, Workspace,
 };
+use solanum_common::{log, run};
 
-use settings::Settings;
-use spots::Spot;
+use settings::{Action, Settings};
+use spots::{Corner, Spot};
+
+const SETTLE: Duration = Duration::from_millis(100);
 
 fn frame(node: &Node) -> Rect {
     let rect = Rect::from(node.rect);
@@ -133,6 +136,9 @@ struct Edges {
     screens: Vec<Screen>,
     spots: HashMap<String, Vec<Spot>>,
     seen: HashMap<i64, Rect>,
+    resting: Option<(String, Corner)>,
+    dwell: Option<(String, Corner)>,
+    leaving: bool,
 }
 
 impl Edges {
@@ -149,6 +155,9 @@ impl Edges {
             screens: Vec::new(),
             spots: HashMap::new(),
             seen: HashMap::new(),
+            resting: None,
+            dwell: None,
+            leaving: false,
         };
         let tree = edges.sway.tree()?;
         edges.remember(&tree);
@@ -245,20 +254,79 @@ impl Edges {
         ))
     }
 
-    fn entered(&mut self, place: &Place, x: f64, y: f64) -> Fallible<()> {
+    fn arrive(&mut self, corner: Option<(String, Corner)>, dropped: bool) -> Act {
+        self.leaving = false;
+        if corner.is_some() && corner == self.resting {
+            return Act::NONE;
+        }
+        self.resting = None;
+        self.dwell = None;
+        match corner {
+            Some(corner) if dropped => {
+                self.resting = Some(corner);
+                Act::NONE
+            }
+            Some(corner) => {
+                self.dwell = Some(corner);
+                Act::NONE.after(self.settings.wait)
+            }
+            None => Act::NONE,
+        }
+    }
+
+    fn left(&mut self) -> Act {
+        self.dwell = None;
+        if self.resting.is_none() {
+            return Act::NONE;
+        }
+        self.leaving = true;
+        Act::NONE.after(SETTLE)
+    }
+
+    fn tick(&mut self) -> Act {
+        if std::mem::take(&mut self.leaving) {
+            self.resting = None;
+        }
+        if let Some((screen, corner)) = self.dwell.take() {
+            if let Err(error) = self.fire(&screen, corner) {
+                log::warn(format_args!("a hot corner can't run: {error}"));
+            }
+            self.resting = Some((screen, corner));
+        }
+        Act::NONE
+    }
+
+    fn fire(&mut self, screen: &str, corner: Corner) -> Fallible<()> {
+        let Some(action) = self.settings.action(corner) else {
+            return Ok(());
+        };
+        let now = view(&self.sway.tree()?, &self.sway.workspaces()?);
+        if !self.settings.full_screen && now.full.iter().any(|name| name == screen) {
+            return Ok(());
+        }
+        let (program, args): (&str, &[&str]) = match action {
+            Action::Launcher => ("solanum-launcher", &["apps"]),
+            Action::Lock => ("solanum-lock", &[]),
+            Action::Notifications => ("/usr/lib/solanum/bar/notifications", &["pick"]),
+            Action::Overview => ("solanum-overview", &[]),
+        };
+        Ok(run::detach(program, args)?)
+    }
+
+    fn entered(&mut self, place: &Place, x: f64, y: f64) -> Fallible<Act> {
         let Some(screen) = self
             .screens
             .iter()
             .find(|screen| screen.name == place.screen)
         else {
-            return Ok(());
+            return Ok(Act::NONE);
         };
         let Some(&spot) = self
             .spots
             .get(&screen.name)
             .and_then(|spots| spots.get(place.index))
         else {
-            return Ok(());
+            return Ok(Act::NONE);
         };
         let (left, top) = spot.origin(screen.area);
         let (x, y) = (left + x.floor() as i32, top + y.floor() as i32);
@@ -270,14 +338,23 @@ impl Edges {
             Spot::Corner(corner) => (true, corner.zone()),
         };
         let output = screen.name.clone();
+        let corner = self.spots[&output].iter().find_map(|spot| match *spot {
+            Spot::Corner(corner) if corner.holds(screen.area, x, y) => {
+                Some((output.clone(), corner))
+            }
+            _ => None,
+        });
         let tree = self.sway.tree()?;
-        let window = focused(&tree).filter(|window| outer && self.dropped(window, x, y));
-        if let Some(window) = window {
-            self.snap(window.id, zone, &output)?;
+        let window = focused(&tree)
+            .filter(|window| outer && self.dropped(window, x, y))
+            .map(|window| window.id);
+        let act = self.arrive(corner, window.is_some());
+        if let Some(id) = window {
+            self.snap(id, zone, &output)?;
         }
         let tree = self.sway.tree()?;
         self.remember(&tree);
-        Ok(())
+        Ok(act)
     }
 
     fn surfaces(&mut self, screen: &Screen, screens: &[Screen]) -> Vec<Surface> {
@@ -298,12 +375,17 @@ impl Edges {
     }
 
     fn input(&mut self, input: &Input) -> Act {
-        if let Input::Enter { place, x, y } = input {
-            if let Err(error) = self.entered(place, *x, *y) {
-                log::warn(format_args!("an edge can't be read: {error}"));
-            }
+        match input {
+            Input::Enter { place, x, y } => match self.entered(place, *x, *y) {
+                Ok(act) => act,
+                Err(error) => {
+                    log::warn(format_args!("an edge can't be read: {error}"));
+                    Act::NONE
+                }
+            },
+            Input::Leave { .. } => self.left(),
+            _ => Act::NONE,
         }
-        Act::NONE
     }
 }
 
@@ -319,6 +401,10 @@ impl Program for Loop {
     fn start(&mut self, sender: Sender<()>) -> Act {
         let mut edges = self.0.borrow_mut();
         inbox(&edges.inbox).ping = Some(sender);
+        edges.dwell = None;
+        if std::mem::take(&mut edges.leaving) {
+            edges.resting = None;
+        }
         edges.wake(false)
     }
 
@@ -328,6 +414,10 @@ impl Program for Loop {
 
     fn input(&mut self, input: &Input) -> Act {
         self.0.borrow_mut().input(input)
+    }
+
+    fn tick(&mut self) -> Act {
+        self.0.borrow_mut().tick()
     }
 
     fn message(&mut self, (): ()) -> Act {

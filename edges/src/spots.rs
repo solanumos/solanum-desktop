@@ -50,6 +50,11 @@ impl Corner {
         (x, y)
     }
 
+    pub fn holds(self, area: Rect, x: i32, y: i32) -> bool {
+        let (left, top) = self.origin(area);
+        (left..left + SQUARE).contains(&x) && (top..top + SQUARE).contains(&y)
+    }
+
     fn outer(self, screen: &Screen, screens: &[Screen]) -> bool {
         let area = screen.area;
         let (x, past_x) = match self.right() {
