@@ -6,8 +6,11 @@ use solanum_common::look::{self, Layer};
 use solanum_common::sway::{self, Binding};
 use solanum_common::words::t;
 
+use crate::groups;
+
 struct Item {
     binding: Binding,
+    group: usize,
 }
 
 pub struct Sheet {
@@ -50,11 +53,26 @@ fn row(item: &Item, sizes: &gtk::SizeGroup) -> gtk::ListBoxRow {
     row
 }
 
+fn header(group: usize) -> gtk::ListBoxRow {
+    let name = label(&groups::name(group), "heading");
+    name.set_xalign(0.0);
+    let row = gtk::ListBoxRow::builder()
+        .selectable(false)
+        .activatable(false)
+        .child(&name)
+        .build();
+    row.add_css_class("group");
+    row
+}
+
 impl Sheet {
     pub fn open(app: &gtk::Application) -> Rc<Sheet> {
         let items: Vec<Item> = sway::bindings()
             .into_iter()
-            .map(|binding| Item { binding })
+            .map(|binding| {
+                let group = groups::group(&binding);
+                Item { binding, group }
+            })
             .collect();
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Keys", &[])));
@@ -68,10 +86,17 @@ impl Sheet {
         middle.set_vexpand(true);
         let list = gtk::ListBox::new();
         list.add_css_class("keys");
-        let order = 0..items.len();
+        let mut order: Vec<usize> = (0..items.len()).collect();
+        order.sort_by_key(|at| items[*at].group);
         let sizes = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
-        let mut rows = Vec::new();
+        let (mut rows, mut headers) = (Vec::new(), Vec::new());
         for at in order {
+            let group = items[at].group;
+            if headers.last().is_none_or(|(last, _)| *last != group) {
+                let header = header(group);
+                list.append(&header);
+                headers.push((group, header));
+            }
             let row = row(&items[at], &sizes);
             list.append(&row);
             rows.push((at, row));
