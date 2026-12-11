@@ -117,6 +117,7 @@ fn hints() -> gtk::FlowBox {
     let pairs = [
         ("Left Right", t("choose", &[])),
         ("Enter", t("go to it", &[])),
+        ("Ctrl 1…0", t("move it to a workspace", &[])),
         ("", t("type to filter", &[])),
         ("Esc", t("close", &[])),
     ];
@@ -313,6 +314,20 @@ impl View {
         self.detail.set_text(detail);
     }
 
+    fn picked(&self, x: f64, y: f64) -> Option<gtk::Widget> {
+        self.root.pick(x, y, gtk::PickFlags::DEFAULT)
+    }
+
+    pub fn window_at(&self, x: f64, y: f64) -> Option<i64> {
+        let widget = self.picked(x, y)?;
+        self.boxes
+            .iter()
+            .find(|(_, button)| {
+                &widget == button.upcast_ref::<gtk::Widget>() || widget.is_ancestor(button)
+            })
+            .map(|(id, _)| *id)
+    }
+
     pub fn target_at(&self, x: f64, y: f64) -> Option<Target> {
         let point = graphene::Point::new(x as f32, y as f32);
         self.cells
@@ -322,6 +337,15 @@ impl View {
                     .is_some_and(|bounds| bounds.contains_point(&point))
             })
             .map(|(target, _)| target.clone())
+    }
+
+    pub fn aim(&self, target: Option<&Target>, lifted: Option<i64>) {
+        for (each, cell) in &self.cells {
+            set(cell, "aimed", Some(each) == target);
+        }
+        for (id, button) in &self.boxes {
+            set(button, "lifted", Some(*id) == lifted);
+        }
     }
 }
 

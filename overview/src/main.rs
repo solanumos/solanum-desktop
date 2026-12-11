@@ -15,6 +15,7 @@ use desk::{Desk, Win};
 use view::{Act, Heard, Names, Target, View};
 
 const ID: &str = "org.solanumos.Overview";
+const DRAG: f64 = 10.0;
 
 fn quote(name: &str) -> String {
     format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
@@ -47,6 +48,8 @@ struct Overview {
     view: RefCell<Option<View>>,
     filter: RefCell<String>,
     chosen: Cell<Option<i64>>,
+    lifted: Cell<Option<(i64, f64, f64)>>,
+    moving: Cell<bool>,
 }
 
 impl Overview {
@@ -76,6 +79,8 @@ impl Overview {
             desk: RefCell::new(desk),
             view: RefCell::default(),
             filter: RefCell::default(),
+            lifted: Cell::default(),
+            moving: Cell::new(false),
         });
         overview.listen();
         overview.build();
@@ -96,7 +101,7 @@ impl Overview {
         let weak = Rc::downgrade(self);
         click.connect_released(move |_, _, x, y| {
             if let Some(overview) = weak.upgrade() {
-                match overview.target(x, y) {
+                match overview.target(x, y, None) {
                     Some(target) => overview.visit(&target),
                     None => overview.close(),
                 }
@@ -116,6 +121,69 @@ impl Overview {
             glib::Propagation::Stop
         });
         self.window.add_controller(scroll);
+        self.window.add_controller(self.drag());
+    }
+
+    fn drag(self: &Rc<Self>) -> gtk::GestureDrag {
+        let drag = gtk::GestureDrag::new();
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_begin(move |gesture, x, y| {
+            let Some(overview) = weak.upgrade() else {
+                return;
+            };
+            overview.moving.set(false);
+            let found = overview.inside(x, y).and_then(|(x, y)| {
+                let view = overview.view.borrow();
+                view.as_ref()?.window_at(x, y)
+            });
+            match found {
+                Some(id) => overview.lifted.set(Some((id, x, y))),
+                None => {
+                    overview.lifted.set(None);
+                    gesture.set_state(gtk::EventSequenceState::Denied);
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_update(move |gesture, dx, dy| {
+            let Some(overview) = weak.upgrade() else {
+                return;
+            };
+            let Some((id, x, y)) = overview.lifted.get() else {
+                return;
+            };
+            if !overview.moving.get() {
+                if dx.hypot(dy) < DRAG {
+                    return;
+                }
+                overview.moving.set(true);
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+            let target = overview.target(x + dx, y + dy, Some(id));
+            if let Some(view) = overview.view.borrow().as_ref() {
+                view.aim(target.as_ref(), Some(id));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_end(move |_, dx, dy| {
+            let Some(overview) = weak.upgrade() else {
+                return;
+            };
+            let Some((id, x, y)) = overview.lifted.take() else {
+                return;
+            };
+            if !overview.moving.replace(false) {
+                return;
+            }
+            if let Some(view) = overview.view.borrow().as_ref() {
+                view.aim(None, None);
+            }
+            if let Some(target) = overview.target(x + dx, y + dy, Some(id)) {
+                overview.send(id, &target);
+            }
+        });
+        drag
     }
 
     fn inside(&self, x: f64, y: f64) -> Option<(f64, f64)> {
@@ -126,9 +194,15 @@ impl Overview {
         Some((f64::from(point.x()), f64::from(point.y())))
     }
 
-    fn target(&self, x: f64, y: f64) -> Option<Target> {
+    fn target(&self, x: f64, y: f64, lifted: Option<i64>) -> Option<Target> {
         let (x, y) = self.inside(x, y)?;
-        self.view.borrow().as_ref()?.target_at(x, y)
+        let target = self.view.borrow().as_ref()?.target_at(x, y)?;
+        let desk = self.desk.borrow();
+        let home = lifted.and_then(|id| desk.space_of(id));
+        match (&target, home) {
+            (Target::Name(name), Some(space)) if *name == space.name => None,
+            _ => Some(target),
+        }
     }
 
     fn build(self: &Rc<Self>) {
@@ -150,6 +224,14 @@ impl Overview {
         self.window.set_child(Some(&view.root));
         *self.view.borrow_mut() = Some(view);
         self.mark();
+    }
+
+    fn refresh(self: &Rc<Self>) {
+        match desk::read(&mut self.sway.borrow_mut()) {
+            Ok(desk) => *self.desk.borrow_mut() = desk,
+            Err(error) => log::warn(format_args!("Sway's windows couldn't be read: {error}")),
+        }
+        self.build();
     }
 
     fn shown(&self) -> Vec<i64> {
@@ -268,14 +350,30 @@ impl Overview {
         }
     }
 
-    fn key(self: &Rc<Self>, key: gdk::Key, _: u32, state: gdk::ModifierType) -> glib::Propagation {
+    fn key(
+        self: &Rc<Self>,
+        key: gdk::Key,
+        code: u32,
+        state: gdk::ModifierType,
+    ) -> glib::Propagation {
+        let control = state.contains(gdk::ModifierType::CONTROL_MASK);
         let held = gdk::ModifierType::CONTROL_MASK
             | gdk::ModifierType::ALT_MASK
             | gdk::ModifierType::SUPER_MASK
             | gdk::ModifierType::META_MASK;
         let shown = self.shown();
         let current = self.current(&shown);
+        let digit = key
+            .to_unicode()
+            .and_then(|typed| typed.to_digit(10))
+            .map(|digit| if digit == 0 { 10 } else { digit as i32 })
+            .or_else(|| (10..=19).contains(&code).then(|| code as i32 - 9));
         match key {
+            _ if control && digit.is_some() => {
+                if let (Some(id), Some(number)) = (current, digit) {
+                    self.send(id, &Target::Number(number));
+                }
+            }
             gdk::Key::Left | gdk::Key::ISO_Left_Tab => self.step(-1),
             gdk::Key::Right | gdk::Key::Tab => self.step(1),
             gdk::Key::Home => self.step(isize::MIN),
@@ -326,6 +424,15 @@ impl Overview {
     fn visit(&self, target: &Target) {
         self.run(&workspace(target));
         self.close();
+    }
+
+    fn send(self: &Rc<Self>, id: i64, target: &Target) {
+        self.run(&format!(
+            "[con_id={id}] move container to {}",
+            workspace(target)
+        ));
+        self.chosen.set(Some(id));
+        self.refresh();
     }
 
     fn close(&self) {
