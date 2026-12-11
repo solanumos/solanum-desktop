@@ -7,7 +7,7 @@ use std::process::ExitCode;
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use solanum_common::pixels::{self, Act, Canvas, Input, Place, Program, Screen, Sender, Surface};
 use solanum_common::sway::ipc::{WindowChange, WorkspaceChange};
@@ -137,8 +137,8 @@ struct Edges {
     spots: HashMap<String, Vec<Spot>>,
     seen: HashMap<i64, Rect>,
     resting: Option<(String, Corner)>,
-    dwell: Option<(String, Corner)>,
-    leaving: bool,
+    dwell: Option<(Instant, String, Corner)>,
+    settle: Option<Instant>,
     back: HashMap<String, String>,
 }
 
@@ -162,7 +162,7 @@ impl Edges {
             seen: HashMap::new(),
             resting: None,
             dwell: None,
-            leaving: false,
+            settle: None,
             back: HashMap::new(),
         };
         let tree = edges.sway.tree()?;
@@ -260,46 +260,52 @@ impl Edges {
         ))
     }
 
-    fn arrive(&mut self, corner: Option<(String, Corner)>, dropped: bool) -> Act {
-        self.leaving = false;
+    fn arrive(&mut self, corner: Option<(String, Corner)>, dropped: bool) {
+        self.settle = None;
         if corner.is_some() && corner == self.resting {
-            return Act::NONE;
+            return;
         }
         self.resting = None;
         self.dwell = None;
         match corner {
-            Some(corner) if dropped => {
-                self.resting = Some(corner);
-                Act::NONE
+            Some(corner) if dropped => self.resting = Some(corner),
+            Some((screen, corner)) => {
+                self.dwell = Some((Instant::now() + self.settings.wait, screen, corner));
             }
-            Some(corner) => {
-                self.dwell = Some(corner);
-                Act::NONE.after(self.settings.wait)
-            }
-            None => Act::NONE,
+            None => {}
         }
     }
 
-    fn left(&mut self) -> Act {
+    fn left(&mut self) {
         self.dwell = None;
-        if self.resting.is_none() {
-            return Act::NONE;
+        if self.resting.is_some() {
+            self.settle = Some(Instant::now() + SETTLE);
         }
-        self.leaving = true;
-        Act::NONE.after(SETTLE)
     }
 
     fn tick(&mut self) -> Act {
-        if std::mem::take(&mut self.leaving) {
+        let now = Instant::now();
+        if self.settle.take_if(|at| *at <= now).is_some() {
             self.resting = None;
         }
-        if let Some((screen, corner)) = self.dwell.take() {
+        if let Some((_, screen, corner)) = self.dwell.take_if(|(at, ..)| *at <= now) {
             if let Err(error) = self.fire(&screen, corner) {
                 log::warn(format_args!("a hot corner can't run: {error}"));
             }
             self.resting = Some((screen, corner));
         }
         Act::NONE
+    }
+
+    fn timed(&self, act: Act) -> Act {
+        let next = [self.dwell.as_ref().map(|(at, ..)| *at), self.settle]
+            .into_iter()
+            .flatten()
+            .min();
+        match next {
+            Some(at) => act.after(at.saturating_duration_since(Instant::now())),
+            None => act,
+        }
     }
 
     fn fire(&mut self, screen: &str, corner: Corner) -> Fallible<()> {
@@ -383,13 +389,13 @@ impl Edges {
         let window = focused(&tree)
             .filter(|window| outer && self.dropped(window, x, y))
             .map(|window| window.id);
-        let act = self.arrive(corner, window.is_some());
+        self.arrive(corner, window.is_some());
         if let Some(id) = window {
             self.snap(id, zone, &output)?;
         }
         let tree = self.sway.tree()?;
         self.remember(&tree);
-        Ok(act)
+        Ok(Act::NONE)
     }
 
     fn surfaces(&mut self, screen: &Screen, screens: &[Screen]) -> Vec<Surface> {
@@ -418,13 +424,24 @@ impl Edges {
                     Act::NONE
                 }
             },
-            Input::Leave { .. } => self.left(),
+            Input::Leave { .. } => {
+                self.left();
+                Act::NONE
+            }
             _ => Act::NONE,
         }
     }
 }
 
 struct Loop(Rc<RefCell<Edges>>);
+
+impl Loop {
+    fn with(&self, run: impl FnOnce(&mut Edges) -> Act) -> Act {
+        let mut edges = self.0.borrow_mut();
+        let act = run(&mut edges);
+        edges.timed(act)
+    }
+}
 
 impl Program for Loop {
     type Message = ();
@@ -434,13 +451,11 @@ impl Program for Loop {
     }
 
     fn start(&mut self, sender: Sender<()>) -> Act {
-        let mut edges = self.0.borrow_mut();
-        inbox(&edges.inbox).ping = Some(sender);
-        edges.dwell = None;
-        if std::mem::take(&mut edges.leaving) {
-            edges.resting = None;
-        }
-        edges.wake(false)
+        self.with(|edges| {
+            inbox(&edges.inbox).ping = Some(sender);
+            edges.dwell = None;
+            edges.wake(false)
+        })
     }
 
     fn surfaces(&mut self, screen: &Screen, screens: &[Screen]) -> Vec<Surface> {
@@ -448,15 +463,15 @@ impl Program for Loop {
     }
 
     fn input(&mut self, input: &Input) -> Act {
-        self.0.borrow_mut().input(input)
+        self.with(|edges| edges.input(input))
     }
 
     fn tick(&mut self) -> Act {
-        self.0.borrow_mut().tick()
+        self.with(Edges::tick)
     }
 
     fn message(&mut self, (): ()) -> Act {
-        self.0.borrow_mut().wake(true)
+        self.with(|edges| edges.wake(true))
     }
 }
 
