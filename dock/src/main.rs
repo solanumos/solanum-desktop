@@ -1,6 +1,7 @@
 mod apps;
 mod bar;
 mod desk;
+mod events;
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -61,6 +62,19 @@ fn begin(app: &gtk::Application, sway: Sway) {
         entries: RefCell::default(),
         bars: RefCell::default(),
     });
+    let (kept, quit) = (Rc::clone(&dock), app.clone());
+    let heard = events::follow(&dock.sway.borrow(), move |gone| {
+        if gone {
+            quit.quit();
+        } else {
+            kept.refresh();
+        }
+    });
+    if let Err(error) = heard {
+        log::error(format_args!("Sway's events couldn't be followed: {error}"));
+        app.quit();
+        return;
+    }
     if let Some(display) = gdk::Display::default() {
         let kept = Rc::clone(&dock);
         display
