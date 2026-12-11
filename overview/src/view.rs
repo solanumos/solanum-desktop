@@ -1,13 +1,35 @@
+use std::collections::HashMap;
+
 use solanum_common::look::gtk::prelude::*;
-use solanum_common::look::gtk::{self, pango};
+use solanum_common::look::gtk::{self, gio, pango};
 use solanum_common::words::t;
 
-use crate::desk::{Area, Desk, Space};
+use crate::desk::{Area, Desk, Space, Win};
 
 const GAP: i32 = 28;
 const CAPTION: i32 = 30;
 const MARGIN: i32 = 48;
 const INFO: i32 = 150;
+
+#[derive(Default)]
+pub struct Names(HashMap<String, (String, Option<gio::Icon>)>);
+
+impl Names {
+    pub fn of(&mut self, app: &str) -> (String, Option<gio::Icon>) {
+        let found = self.0.entry(app.to_string()).or_insert_with(|| {
+            let lower = app.to_lowercase();
+            let info = [app, lower.as_str()]
+                .into_iter()
+                .filter(|id| !id.is_empty() && !id.contains('/'))
+                .find_map(|id| gio::DesktopAppInfo::new(&format!("{id}.desktop")));
+            match info {
+                Some(info) => (info.name().to_string(), info.icon()),
+                None => (app.to_string(), None),
+            }
+        });
+        found.clone()
+    }
+}
 
 pub struct View {
     pub root: gtk::Box,
@@ -36,6 +58,22 @@ fn ratio(screen: Area) -> f64 {
     }
 }
 
+fn place(area: Area, screen: Area, wide: i32, high: i32) -> (i32, i32, i32, i32) {
+    let across = f64::from(wide) / f64::from(screen.width.max(1));
+    let down = f64::from(high) / f64::from(screen.height.max(1));
+    let x = (f64::from(area.x - screen.x) * across).max(0.0) as i32;
+    let y = (f64::from(area.y - screen.y) * down).max(0.0) as i32;
+    let x = x.min(wide - 6).max(0);
+    let y = y.min(high - 6).max(0);
+    let width = ((f64::from(area.width) * across) as i32)
+        .max(6)
+        .min(wide - x);
+    let height = ((f64::from(area.height) * down) as i32)
+        .max(6)
+        .min(high - y);
+    (x, y, width, height)
+}
+
 fn label(text: &str, class: &str) -> gtk::Label {
     let label = gtk::Label::new(Some(text));
     label.add_css_class(class);
@@ -48,8 +86,35 @@ fn line(text: &str, class: &str) -> gtk::Label {
     line
 }
 
+fn window(win: &Win, name: &str, icon: Option<gio::Icon>, size: (i32, i32)) -> gtk::Button {
+    let (wide, high) = size;
+    let button = gtk::Button::new();
+    button.add_css_class("window");
+    button.set_focusable(false);
+    button.set_size_request(wide, high);
+    button.set_overflow(gtk::Overflow::Hidden);
+    let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    inside.set_valign(gtk::Align::Center);
+    let titled = wide >= 72 && high >= 24;
+    let room = if titled { 64 } else { 36 };
+    if let Some(icon) = icon.filter(|_| wide >= 36 && high >= room) {
+        let image = gtk::Image::from_gicon(&icon);
+        image.set_pixel_size(24);
+        inside.append(&image);
+    }
+    if titled {
+        inside.append(&line(&win.title, "detail"));
+    }
+    button.set_child(Some(&inside));
+    button.update_property(&[
+        gtk::accessible::Property::Label(&win.title),
+        gtk::accessible::Property::Description(name),
+    ]);
+    button
+}
+
 impl View {
-    pub fn build(desk: &Desk, size: (i32, i32)) -> View {
+    pub fn build(desk: &Desk, names: &mut Names, size: (i32, i32)) -> View {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
         root.add_css_class("overview");
         root.set_margin_top(MARGIN);
@@ -78,13 +143,19 @@ impl View {
                 row.set_halign(gtk::Align::Center);
                 grid.append(&row);
             }
-            row.append(&view.cell(space, (width, height), several));
+            row.append(&view.cell(space, (width, height), several, names));
         }
         view.root.append(&grid);
         view
     }
 
-    fn cell(&mut self, space: &Space, size: (i32, i32), several: bool) -> gtk::Box {
+    fn cell(
+        &mut self,
+        space: &Space,
+        size: (i32, i32),
+        several: bool,
+        names: &mut Names,
+    ) -> gtk::Box {
         let (width, height) = size;
         let own = ratio(space.screen);
         let (wide, high) = if own >= f64::from(width) / f64::from(height.max(1)) {
@@ -104,6 +175,12 @@ impl View {
         }
         let name = t("Workspace %s", &[&space.name]);
         screen.update_property(&[gtk::accessible::Property::Label(&name)]);
+        for win in &space.windows {
+            let (x, y, across, down) = place(win.area, space.screen, wide, high);
+            let (app, icon) = names.of(&win.app);
+            let button = window(win, &app, icon, (across, down));
+            screen.put(&button, f64::from(x), f64::from(y));
+        }
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.set_size_request(width, height);
         frame.append(&screen);

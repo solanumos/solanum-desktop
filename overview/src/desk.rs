@@ -1,4 +1,4 @@
-use solanum_common::sway::{Fallible, Sway, ipc};
+use solanum_common::sway::{Fallible, Node, NodeType, Sway, ipc};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Area {
@@ -9,12 +9,21 @@ pub struct Area {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Win {
+    pub id: i64,
+    pub app: String,
+    pub title: String,
+    pub area: Area,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Space {
     pub name: String,
     pub number: Option<i32>,
     pub output: String,
     pub screen: Area,
     pub focused: bool,
+    pub windows: Vec<Win>,
 }
 
 #[derive(Default)]
@@ -40,12 +49,61 @@ fn area(rect: &ipc::Rect) -> Area {
     }
 }
 
+fn children(node: &Node) -> impl Iterator<Item = &Node> {
+    node.nodes.iter().chain(&node.floating_nodes)
+}
+
+fn views<'a>(node: &'a Node, found: &mut Vec<&'a Node>) {
+    if node.pid.is_some() {
+        found.push(node);
+    }
+    for child in children(node) {
+        views(child, found);
+    }
+}
+
+fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    if node.node_type == NodeType::Workspace && node.name.as_deref() == Some(name) {
+        return Some(node);
+    }
+    children(node).find_map(|child| named(child, name))
+}
+
+fn win(node: &Node) -> Win {
+    let class = node
+        .window_properties
+        .as_ref()
+        .and_then(|properties| properties.class.clone());
+    let app = node.app_id.clone().filter(|id| !id.is_empty()).or(class);
+    Win {
+        id: node.id,
+        app: app.unwrap_or_default(),
+        title: node
+            .name
+            .iter()
+            .flat_map(|name| name.chars())
+            .map(|c| if c.is_control() { ' ' } else { c })
+            .collect(),
+        area: area(&node.rect),
+    }
+}
+
+fn inside(tree: &Node, name: &str) -> Vec<Win> {
+    let mut found = Vec::new();
+    if let Some(node) = named(tree, name) {
+        views(node, &mut found);
+    }
+    found.into_iter().map(win).collect()
+}
+
 pub fn read(sway: &mut Sway) -> Fallible<Desk> {
+    let tree = sway.tree()?;
     let outputs = sway.outputs()?;
     let mut spaces: Vec<Space> = sway
         .workspaces()?
         .into_iter()
         .map(|workspace| Space {
+            windows: inside(&tree, &workspace.name),
             screen: outputs
                 .iter()
                 .find(|output| output.name == workspace.output)

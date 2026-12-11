@@ -12,13 +12,14 @@ use solanum_common::sway::{Fallible, Sway};
 use solanum_common::words::t;
 
 use desk::Desk;
-use view::View;
+use view::{Names, View};
 
 const ID: &str = "org.solanumos.Overview";
 
 struct Overview {
     window: gtk::ApplicationWindow,
     size: (i32, i32),
+    names: RefCell<Names>,
     desk: RefCell<Desk>,
     view: RefCell<Option<View>>,
 }
@@ -44,6 +45,7 @@ impl Overview {
         let overview = Rc::new(Overview {
             window,
             size,
+            names: RefCell::default(),
             desk: RefCell::new(desk),
             view: RefCell::default(),
         });
@@ -76,7 +78,7 @@ impl Overview {
     }
 
     fn build(self: &Rc<Self>) {
-        let view = View::build(&self.desk.borrow(), self.size);
+        let view = View::build(&self.desk.borrow(), &mut self.names.borrow_mut(), self.size);
         self.window.set_child(Some(&view.root));
         *self.view.borrow_mut() = Some(view);
     }
