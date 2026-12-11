@@ -28,6 +28,19 @@ list.keys row.group {
   padding-top: 16px;
 }
 
+.board label.cap {
+  padding: 0;
+  border: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 11px;
+}
+
+.board label.cap.lit {
+  border-color: var(--ink);
+  background-color: var(--ink);
+  color: var(--paper);
+}
+
 label.code {
   color: var(--soft);
 }

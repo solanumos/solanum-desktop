@@ -8,6 +8,7 @@ use solanum_common::look::{self, Layer};
 use solanum_common::sway::{self, Binding, Fallible, Sway};
 use solanum_common::words::t;
 
+use crate::board::Board;
 use crate::groups;
 
 const PAGE: isize = 10;
@@ -33,6 +34,7 @@ pub struct Sheet {
     name: gtk::Label,
     command: gtk::Label,
     locked: gtk::Label,
+    board: Board,
 }
 
 fn label(text: &str, class: &str) -> gtk::Label {
@@ -171,6 +173,8 @@ impl Sheet {
         middle.append(&scrolled);
         let side = gtk::Box::new(gtk::Orientation::Vertical, 16);
         side.set_valign(gtk::Align::Center);
+        let board = Board::build();
+        side.append(&board.root);
         let name = label("", "title");
         name.set_wrap(true);
         let command = label("", "code");
@@ -201,6 +205,7 @@ impl Sheet {
             name,
             command,
             locked,
+            board,
         });
         sheet.listen();
         sheet.fill();
@@ -283,6 +288,7 @@ impl Sheet {
             });
             self.command.set_text("");
             self.locked.set_text("");
+            self.board.show("");
             return;
         };
         self.list.select_row(Some(row));
@@ -295,6 +301,7 @@ impl Sheet {
         } else {
             String::new()
         });
+        self.board.show(&binding.chord);
     }
 
     fn reveal(&self, row: &gtk::ListBoxRow) {
