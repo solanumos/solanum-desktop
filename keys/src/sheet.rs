@@ -9,6 +9,7 @@ use solanum_common::sway::{self, Binding, Fallible, Sway};
 use solanum_common::words::t;
 
 use crate::board::Board;
+use crate::change::{self, Heard};
 use crate::groups;
 
 const PAGE: isize = 10;
@@ -28,6 +29,7 @@ pub struct Sheet {
     filter: RefCell<String>,
     shown: RefCell<Vec<(usize, gtk::ListBoxRow)>>,
     chosen: Cell<Option<usize>>,
+    listening: Cell<Option<usize>>,
     list: gtk::ListBox,
     scrolled: gtk::ScrolledWindow,
     search: gtk::Label,
@@ -97,6 +99,7 @@ fn hints() -> gtk::FlowBox {
     let pairs = [
         ("Up Down", t("choose", &[])),
         ("Enter", t("run it", &[])),
+        ("F2", t("change keys", &[])),
         ("", t("type to filter", &[])),
         ("Esc", t("close", &[])),
     ];
@@ -199,6 +202,7 @@ impl Sheet {
             filter: RefCell::default(),
             shown: RefCell::default(),
             chosen: Cell::new(None),
+            listening: Cell::new(None),
             list,
             scrolled,
             search,
@@ -217,8 +221,8 @@ impl Sheet {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, state| match weak.upgrade() {
-            Some(sheet) => sheet.key(key, state),
+        keys.connect_key_pressed(move |_, key, code, state| match weak.upgrade() {
+            Some(sheet) => sheet.key(key, code, state),
             None => glib::Propagation::Proceed,
         });
         self.window.add_controller(keys);
@@ -335,7 +339,18 @@ impl Sheet {
         self.choose(Some(next));
     }
 
-    fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+    fn key(&self, key: gdk::Key, code: u32, state: gdk::ModifierType) -> glib::Propagation {
+        if let Some(at) = self.listening.get() {
+            match change::heard(&WidgetExt::display(&self.window), key, code, state) {
+                Heard::Wait => {}
+                Heard::Cancel => self.stop(),
+                Heard::Bare => self
+                    .locked
+                    .set_text(&t("Hold Super, Ctrl or Alt with it", &[])),
+                Heard::Chord(chord) => self.take(at, &chord),
+            }
+            return glib::Propagation::Stop;
+        }
         let held = gdk::ModifierType::CONTROL_MASK
             | gdk::ModifierType::ALT_MASK
             | gdk::ModifierType::SUPER_MASK
@@ -348,6 +363,7 @@ impl Sheet {
             gdk::Key::Home => self.step(isize::MIN),
             gdk::Key::End => self.step(isize::MAX),
             gdk::Key::Return | gdk::Key::KP_Enter => self.run(),
+            gdk::Key::F2 => self.change(),
             gdk::Key::Escape if !self.filter.borrow().is_empty() => {
                 self.filter.borrow_mut().clear();
                 self.fill();
@@ -387,7 +403,63 @@ impl Sheet {
         self.close();
     }
 
+    fn mode(&self, mode: &str) {
+        if let Err(error) = self.sway.borrow_mut().run(&format!("mode {mode}")) {
+            log::warn(format_args!("mode {mode}: {error}"));
+        }
+    }
+
+    fn change(&self) {
+        let Some(at) = self.chosen.get() else {
+            return;
+        };
+        let item = &self.items[at];
+        if groups::pointer(item.group) || item.binding.command.is_empty() {
+            self.locked
+                .set_text(&t("Only keys on the keyboard change here", &[]));
+            return;
+        }
+        self.mode(change::MODE);
+        self.listening.set(Some(at));
+        self.name
+            .set_text(&t("New keys for %s", &[&item.binding.name]));
+        self.command.set_text(&t(
+            "Press them now, or Esc to keep %s",
+            &[&item.binding.chord],
+        ));
+        self.locked.set_text("");
+        self.board.show("");
+    }
+
+    fn take(&self, at: usize, chord: &str) {
+        self.board.show(chord);
+        let binding = &self.items[at].binding;
+        let clash = self.items.iter().enumerate().find(|(each, item)| {
+            *each != at
+                && item.binding.locked == binding.locked
+                && change::base(&item.binding.chord) == chord
+        });
+        if let Some((_, item)) = clash {
+            self.locked.set_text(&t(
+                "%s already runs %s. Press other keys",
+                &[&chord, &item.binding.name],
+            ));
+            return;
+        }
+        self.stop();
+    }
+
+    fn stop(&self) {
+        if self.listening.take().is_some() {
+            self.mode("default");
+        }
+        self.choose(self.chosen.get());
+    }
+
     pub fn close(&self) {
+        if self.listening.take().is_some() {
+            self.mode("default");
+        }
         self.window.destroy();
     }
 }

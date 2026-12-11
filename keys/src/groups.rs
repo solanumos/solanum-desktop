@@ -66,6 +66,10 @@ pub fn group(binding: &Binding) -> usize {
         .unwrap_or(ORDER.len() - 1)
 }
 
+pub fn pointer(group: usize) -> bool {
+    ORDER.get(group) == Some(&"Mouse and touchpad")
+}
+
 pub fn name(group: usize) -> String {
     t(ORDER.get(group).copied().unwrap_or("Other"), &[])
 }
