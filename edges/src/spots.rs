@@ -16,6 +16,14 @@ impl Spot {
             Spot::Strip(edge) => surface.edges(&[edge, Edge::Top, Edge::Bottom]).size(1, 0),
         }
     }
+
+    pub fn origin(self, area: Rect) -> (i32, i32) {
+        match self {
+            Spot::Strip(Edge::Bottom) => (area.x, area.y + area.height - 1),
+            Spot::Strip(Edge::Right) => (area.x + area.width - 1, area.y),
+            Spot::Strip(_) => (area.x, area.y),
+        }
+    }
 }
 
 fn elsewhere(screen: &Screen, screens: &[Screen], (x, y): (i32, i32)) -> bool {
@@ -33,7 +41,7 @@ fn beyond(edge: Edge, area: Rect, x: i32, y: i32) -> (i32, i32) {
     }
 }
 
-fn outer(edge: Edge, screen: &Screen, screens: &[Screen], x: i32, y: i32) -> bool {
+pub fn outer(edge: Edge, screen: &Screen, screens: &[Screen], x: i32, y: i32) -> bool {
     !elsewhere(screen, screens, beyond(edge, screen.area, x, y))
 }
 
@@ -48,4 +56,13 @@ pub fn strips(screen: &Screen, screens: &[Screen]) -> Vec<Spot> {
         })
         .map(Spot::Strip)
         .collect()
+}
+
+pub fn zone(edge: Edge) -> &'static str {
+    match edge {
+        Edge::Left => "left",
+        Edge::Right => "right",
+        Edge::Top => "full",
+        Edge::Bottom => "bottom",
+    }
 }
