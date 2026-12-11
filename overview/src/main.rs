@@ -6,15 +6,26 @@ use std::rc::Rc;
 
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
-use solanum_common::look::gtk::{self, gdk, glib};
+use solanum_common::look::gtk::{self, gdk, glib, graphene};
 use solanum_common::look::{self, Layer};
 use solanum_common::sway::{Fallible, Sway};
 use solanum_common::words::t;
 
 use desk::{Desk, Win};
-use view::{Names, View};
+use view::{Act, Heard, Names, Target, View};
 
 const ID: &str = "org.solanumos.Overview";
+
+fn quote(name: &str) -> String {
+    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn workspace(target: &Target) -> String {
+    match target {
+        Target::Number(number) => format!("workspace number {number}"),
+        Target::Name(name) => format!("workspace {}", quote(name)),
+    }
+}
 
 fn order(desk: &Desk) -> Vec<&Win> {
     let mut all = Vec::new();
@@ -83,9 +94,12 @@ impl Overview {
         self.window.add_controller(keys);
         let click = gtk::GestureClick::new();
         let weak = Rc::downgrade(self);
-        click.connect_released(move |_, _, _, _| {
+        click.connect_released(move |_, _, x, y| {
             if let Some(overview) = weak.upgrade() {
-                overview.close();
+                match overview.target(x, y) {
+                    Some(target) => overview.visit(&target),
+                    None => overview.close(),
+                }
             }
         });
         self.window.add_controller(click);
@@ -104,8 +118,35 @@ impl Overview {
         self.window.add_controller(scroll);
     }
 
+    fn inside(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let view = self.view.borrow();
+        let root = &view.as_ref()?.root;
+        let point = graphene::Point::new(x as f32, y as f32);
+        let point = self.window.compute_point(root, &point)?;
+        Some((f64::from(point.x()), f64::from(point.y())))
+    }
+
+    fn target(&self, x: f64, y: f64) -> Option<Target> {
+        let (x, y) = self.inside(x, y)?;
+        self.view.borrow().as_ref()?.target_at(x, y)
+    }
+
     fn build(self: &Rc<Self>) {
-        let view = View::build(&self.desk.borrow(), &mut self.names.borrow_mut(), self.size);
+        let weak = Rc::downgrade(self);
+        let heard: Heard = Rc::new(move |act| {
+            if let Some(overview) = weak.upgrade() {
+                match act {
+                    Act::Go(id) => overview.go(id),
+                    Act::Visit(target) => overview.visit(&target),
+                }
+            }
+        });
+        let view = View::build(
+            &self.desk.borrow(),
+            &mut self.names.borrow_mut(),
+            self.size,
+            &heard,
+        );
         self.window.set_child(Some(&view.root));
         *self.view.borrow_mut() = Some(view);
         self.mark();
@@ -279,6 +320,11 @@ impl Overview {
 
     fn go(&self, id: i64) {
         self.run(&format!("[con_id={id}] focus"));
+        self.close();
+    }
+
+    fn visit(&self, target: &Target) {
+        self.run(&workspace(target));
         self.close();
     }
 

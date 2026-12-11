@@ -1,7 +1,8 @@
 use std::collections::HashMap;
+use std::rc::Rc;
 
 use solanum_common::look::gtk::prelude::*;
-use solanum_common::look::gtk::{self, gio, pango};
+use solanum_common::look::gtk::{self, gio, graphene, pango};
 use solanum_common::words::t;
 
 use crate::desk::{Area, Desk, Space, Win};
@@ -11,6 +12,19 @@ const CAPTION: i32 = 30;
 const MARGIN: i32 = 48;
 const INFO: i32 = 150;
 const HIDDEN: i32 = 72;
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Number(i32),
+    Name(String),
+}
+
+pub enum Act {
+    Go(i64),
+    Visit(Target),
+}
+
+pub type Heard = Rc<dyn Fn(Act)>;
 
 #[derive(Default)]
 pub struct Names(HashMap<String, (String, Option<gio::Icon>)>);
@@ -38,6 +52,7 @@ pub struct View {
     heading: gtk::Label,
     detail: gtk::Label,
     boxes: Vec<(i64, gtk::Button)>,
+    cells: Vec<(Target, gtk::Widget)>,
 }
 
 fn fit(count: i32, wide: i32, high: i32, ratio: f64) -> (i32, i32) {
@@ -144,7 +159,7 @@ fn window(win: &Win, name: &str, icon: Option<gio::Icon>, size: (i32, i32)) -> g
 }
 
 impl View {
-    pub fn build(desk: &Desk, names: &mut Names, size: (i32, i32)) -> View {
+    pub fn build(desk: &Desk, names: &mut Names, size: (i32, i32), heard: &Heard) -> View {
         let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
         root.add_css_class("overview");
         root.set_margin_top(MARGIN);
@@ -156,6 +171,7 @@ impl View {
             heading: line("", "title"),
             detail: line("", "detail"),
             boxes: Vec::new(),
+            cells: Vec::new(),
         };
         let screen = desk
             .spaces
@@ -163,7 +179,7 @@ impl View {
             .find(|space| Some(&space.output) == desk.output.as_ref())
             .map_or(Area::default(), |space| space.screen);
         let several = desk.several();
-        let count = desk.spaces.len() as i32;
+        let count = desk.spaces.len() as i32 + 1;
         let hidden = if desk.hidden.is_empty() { 0 } else { HIDDEN };
         let wide = size.0 - 2 * MARGIN;
         let high = size.1 - 2 * MARGIN - INFO - hidden;
@@ -180,8 +196,19 @@ impl View {
                 row.set_halign(gtk::Align::Center);
                 grid.append(&row);
             }
-            row.append(&view.cell(space, (width, height), several, names));
+            row.append(&view.cell(space, (width, height), several, names, heard));
         }
+        if desk.spaces.len() % view.columns == 0 {
+            row = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
+            row.set_halign(gtk::Align::Center);
+            grid.append(&row);
+        }
+        let fresh = (1..).find(|number| {
+            desk.spaces
+                .iter()
+                .all(|space| space.number != Some(*number))
+        });
+        row.append(&view.fresh(Target::Number(fresh.unwrap_or(1)), (width, height), heard));
         view.root.append(&grid);
         if !desk.hidden.is_empty() {
             let shelf = gtk::Box::new(gtk::Orientation::Horizontal, 8);
@@ -190,7 +217,7 @@ impl View {
             for win in &desk.hidden {
                 let (name, icon) = names.of(&win.app);
                 let button = window(win, &name, icon, (160, 40));
-                view.boxes.push((win.id, button.clone()));
+                view.hear(&button, win.id, heard);
                 shelf.append(&button);
             }
             view.root.append(&shelf);
@@ -204,12 +231,19 @@ impl View {
         view
     }
 
+    fn hear(&mut self, button: &gtk::Button, id: i64, heard: &Heard) {
+        let heard = Rc::clone(heard);
+        button.connect_clicked(move |_| heard(Act::Go(id)));
+        self.boxes.push((id, button.clone()));
+    }
+
     fn cell(
         &mut self,
         space: &Space,
         size: (i32, i32),
         several: bool,
         names: &mut Names,
+        heard: &Heard,
     ) -> gtk::Box {
         let (width, height) = size;
         let own = ratio(space.screen);
@@ -234,7 +268,7 @@ impl View {
             let (x, y, across, down) = place(win.area, space.screen, wide, high);
             let (app, icon) = names.of(&win.app);
             let button = window(win, &app, icon, (across, down));
-            self.boxes.push((win.id, button.clone()));
+            self.hear(&button, win.id, heard);
             screen.put(&button, f64::from(x), f64::from(y));
         }
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
@@ -248,6 +282,25 @@ impl View {
         let cell = gtk::Box::new(gtk::Orientation::Vertical, 8);
         cell.append(&frame);
         cell.append(&line(&caption, "heading"));
+        self.cells
+            .push((Target::Name(space.name.clone()), screen.upcast()));
+        cell
+    }
+
+    fn fresh(&mut self, target: Target, size: (i32, i32), heard: &Heard) -> gtk::Box {
+        let button = gtk::Button::new();
+        button.set_child(Some(&gtk::Label::new(Some("+"))));
+        button.add_css_class("fresh");
+        button.set_focusable(false);
+        button.set_size_request(size.0, size.1);
+        let name = t("New workspace", &[]);
+        button.update_property(&[gtk::accessible::Property::Label(&name)]);
+        let (heard, aim) = (Rc::clone(heard), target.clone());
+        button.connect_clicked(move |_| heard(Act::Visit(aim.clone())));
+        let cell = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        cell.append(&button);
+        cell.append(&label(&name, "heading"));
+        self.cells.push((target, button.upcast()));
         cell
     }
 
@@ -258,6 +311,17 @@ impl View {
         }
         self.heading.set_text(heading);
         self.detail.set_text(detail);
+    }
+
+    pub fn target_at(&self, x: f64, y: f64) -> Option<Target> {
+        let point = graphene::Point::new(x as f32, y as f32);
+        self.cells
+            .iter()
+            .find(|(_, cell)| {
+                cell.compute_bounds(&self.root)
+                    .is_some_and(|bounds| bounds.contains_point(&point))
+            })
+            .map(|(target, _)| target.clone())
     }
 }
 

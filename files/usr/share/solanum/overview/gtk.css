@@ -44,3 +44,22 @@ button.window label.detail {
   color: inherit;
   font-size: 12px;
 }
+
+button.fresh {
+  margin: 0;
+  border: 1px dashed var(--soft);
+  background-color: transparent;
+  color: var(--soft);
+  box-shadow: none;
+  transform: none;
+}
+
+button.fresh:hover {
+  border-color: var(--ink);
+  background-color: transparent;
+  color: var(--ink);
+}
+
+button.fresh > label {
+  font-size: 32px;
+}
