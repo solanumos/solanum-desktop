@@ -8,15 +8,42 @@ use solanum_common::words::t;
 
 use crate::apps::App;
 
+const MARKS: usize = 3;
+
 struct Tile {
     key: String,
     button: gtk::Button,
+    marks: gtk::Box,
 }
 
 pub struct Bar {
     window: gtk::ApplicationWindow,
     row: gtk::Box,
     tiles: RefCell<Vec<Tile>>,
+}
+
+fn class(widget: &impl IsA<gtk::Widget>, name: &str, on: bool) {
+    if on {
+        widget.add_css_class(name);
+    } else {
+        widget.remove_css_class(name);
+    }
+}
+
+fn said(app: &App) -> String {
+    let mut parts = Vec::new();
+    match app.windows.len() {
+        0 => {}
+        1 => parts.push(t("1 window", &[])),
+        count => parts.push(t("%s windows", &[&count])),
+    }
+    if app.focused().is_some() {
+        parts.push(t("Focused", &[]));
+    }
+    if app.urgent() {
+        parts.push(t("Urgent", &[]));
+    }
+    parts.join(", ")
 }
 
 fn picture(app: &App, display: &gdk::Display) -> gtk::Widget {
@@ -46,8 +73,27 @@ fn picture(app: &App, display: &gdk::Display) -> gtk::Widget {
 
 impl Tile {
     fn update(&self, app: &App) {
-        self.button
-            .update_property(&[gtk::accessible::Property::Label(&app.name)]);
+        class(&self.button, "focused", app.focused().is_some());
+        class(&self.button, "urgent", app.urgent());
+        while let Some(child) = self.marks.first_child() {
+            self.marks.remove(&child);
+        }
+        if app.urgent() {
+            let hatch = look::hatch();
+            hatch.set_content_width(24);
+            hatch.set_content_height(4);
+            self.marks.append(&hatch);
+        } else {
+            for _ in 0..app.windows.len().min(MARKS) {
+                let dot = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+                dot.add_css_class("dot");
+                self.marks.append(&dot);
+            }
+        }
+        self.button.update_property(&[
+            gtk::accessible::Property::Label(&app.name),
+            gtk::accessible::Property::Description(&said(app)),
+        ]);
     }
 }
 
@@ -97,11 +143,16 @@ impl Bar {
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
         let display = WidgetExt::display(&self.window);
         inside.append(&picture(app, &display));
+        let marks = gtk::Box::new(gtk::Orientation::Horizontal, 2);
+        marks.add_css_class("marks");
+        marks.set_halign(gtk::Align::Center);
+        inside.append(&marks);
         button.set_child(Some(&inside));
         self.row.append(&button);
         Tile {
             key: app.key.clone(),
             button,
+            marks,
         }
     }
 

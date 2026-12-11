@@ -16,6 +16,10 @@ window.dock button.app:hover {
   box-shadow: inset 0 0 0 1px var(--soft);
 }
 
+window.dock button.app.focused {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
 window.dock button.app image {
   filter: grayscale(1);
 }
@@ -24,4 +28,19 @@ window.dock label.letter {
   font-size: 22px;
   min-width: 32px;
   min-height: 32px;
+}
+
+window.dock box.marks {
+  min-height: 4px;
+}
+
+window.dock box.marks > box.dot {
+  min-width: 6px;
+  min-height: 2px;
+  margin-top: 2px;
+  background-color: var(--ink);
+}
+
+window.dock box.marks > .hatch {
+  color: var(--ink);
 }

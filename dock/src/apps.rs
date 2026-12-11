@@ -20,6 +20,16 @@ pub struct App {
     pub windows: Vec<Window>,
 }
 
+impl App {
+    pub fn focused(&self) -> Option<usize> {
+        self.windows.iter().position(|window| window.focused)
+    }
+
+    pub fn urgent(&self) -> bool {
+        self.windows.iter().any(|window| window.urgent)
+    }
+}
+
 #[derive(Default)]
 pub struct Entries {
     known: HashMap<String, Option<Entry>>,

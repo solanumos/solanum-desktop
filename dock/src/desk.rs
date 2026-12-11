@@ -5,6 +5,8 @@ pub struct Window {
     pub id: i64,
     pub app: String,
     pub title: String,
+    pub focused: bool,
+    pub urgent: bool,
 }
 
 #[derive(Default)]
@@ -47,6 +49,8 @@ pub fn read(sway: &mut Sway) -> Fallible<Desk> {
             id: node.id,
             app: app(node),
             title: node.name.clone().unwrap_or_default(),
+            focused: node.focused,
+            urgent: node.urgent,
         })
         .collect();
     Ok(Desk { windows })
