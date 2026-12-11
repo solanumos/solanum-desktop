@@ -90,6 +90,32 @@ fn line(text: &str, class: &str) -> gtk::Label {
     line
 }
 
+fn hints() -> gtk::FlowBox {
+    let hints = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .can_focus(false)
+        .max_children_per_line(8)
+        .column_spacing(16)
+        .halign(gtk::Align::Center)
+        .build();
+    hints.add_css_class("hints");
+    let pairs = [
+        ("Left Right", t("choose", &[])),
+        ("Enter", t("go to it", &[])),
+        ("", t("type to filter", &[])),
+        ("Esc", t("close", &[])),
+    ];
+    for (keys, word) in pairs {
+        let pair = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        for key in keys.split_whitespace() {
+            pair.append(&label(key, "key"));
+        }
+        pair.append(&label(&word, "hint"));
+        hints.append(&pair);
+    }
+    hints
+}
+
 fn window(win: &Win, name: &str, icon: Option<gio::Icon>, size: (i32, i32)) -> gtk::Button {
     let (wide, high) = size;
     let button = gtk::Button::new();
@@ -173,6 +199,7 @@ impl View {
         info.set_margin_bottom(MARGIN / 2);
         info.append(&view.heading);
         info.append(&view.detail);
+        info.append(&hints());
         view.root.append(&info);
         view
     }

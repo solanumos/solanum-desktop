@@ -32,6 +32,10 @@ button.window.chosen {
   color: var(--paper);
 }
 
+button.window.dim {
+  opacity: 0.3;
+}
+
 button.window image {
   filter: grayscale(1);
 }

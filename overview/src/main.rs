@@ -34,6 +34,7 @@ struct Overview {
     names: RefCell<Names>,
     desk: RefCell<Desk>,
     view: RefCell<Option<View>>,
+    filter: RefCell<String>,
     chosen: Cell<Option<i64>>,
 }
 
@@ -63,6 +64,7 @@ impl Overview {
             chosen: Cell::new(desk.focused),
             desk: RefCell::new(desk),
             view: RefCell::default(),
+            filter: RefCell::default(),
         });
         overview.listen();
         overview.build();
@@ -111,7 +113,20 @@ impl Overview {
 
     fn shown(&self) -> Vec<i64> {
         let desk = self.desk.borrow();
-        order(&desk).into_iter().map(|win| win.id).collect()
+        let filter = self.filter.borrow().to_lowercase();
+        let words: Vec<&str> = filter.split_whitespace().collect();
+        let mut names = self.names.borrow_mut();
+        let hidden = t("Hidden", &[]);
+        order(&desk)
+            .into_iter()
+            .filter(|win| {
+                let place = desk.space_of(win.id).map_or(&hidden, |space| &space.name);
+                let name = names.of(&win.app).0;
+                let text = format!("{} {} {name} {place}", win.title, win.app).to_lowercase();
+                words.iter().all(|word| text.contains(word))
+            })
+            .map(|win| win.id)
+            .collect()
     }
 
     fn current(&self, shown: &[i64]) -> Option<i64> {
@@ -123,11 +138,13 @@ impl Overview {
         let shown = self.shown();
         let current = self.current(&shown);
         let desk = self.desk.borrow();
+        let filter = self.filter.borrow();
         let all = order(&desk);
         let found = all.iter().find(|win| Some(win.id) == current);
         let heading = match found {
             Some(win) => win.title.clone(),
             None if all.is_empty() => t("No windows are open", &[]),
+            None if !filter.is_empty() => t("Nothing matches %s", &[&*filter]),
             None => String::new(),
         };
         let mut parts = Vec::new();
@@ -140,6 +157,9 @@ impl Overview {
                 Some(space) => t("Workspace %s", &[&space.name]),
                 None => t("Hidden", &[]),
             });
+            if !filter.is_empty() {
+                parts.push(t("Filter: %s", &[&*filter]));
+            }
         }
         if let Some(view) = self.view.borrow().as_ref() {
             view.mark(current, &shown, &heading, &parts.join(" · "));
@@ -207,7 +227,11 @@ impl Overview {
         }
     }
 
-    fn key(self: &Rc<Self>, key: gdk::Key, _: u32, _: gdk::ModifierType) -> glib::Propagation {
+    fn key(self: &Rc<Self>, key: gdk::Key, _: u32, state: gdk::ModifierType) -> glib::Propagation {
+        let held = gdk::ModifierType::CONTROL_MASK
+            | gdk::ModifierType::ALT_MASK
+            | gdk::ModifierType::SUPER_MASK
+            | gdk::ModifierType::META_MASK;
         let shown = self.shown();
         let current = self.current(&shown);
         match key {
@@ -217,13 +241,32 @@ impl Overview {
             gdk::Key::End => self.step(isize::MAX),
             gdk::Key::Up => self.climb(-1),
             gdk::Key::Down => self.climb(1),
+            gdk::Key::Escape if !self.filter.borrow().is_empty() => {
+                self.filter.borrow_mut().clear();
+                self.mark();
+            }
             gdk::Key::Escape => self.close(),
             gdk::Key::Return | gdk::Key::KP_Enter => {
                 if let Some(id) = current {
                     self.go(id);
                 }
             }
-            _ => return glib::Propagation::Proceed,
+            gdk::Key::BackSpace => {
+                self.filter.borrow_mut().pop();
+                self.mark();
+            }
+            _ => {
+                let typed = key.to_unicode().filter(|c| !c.is_control());
+                let Some(typed) = typed.filter(|_| !state.intersects(held)) else {
+                    return glib::Propagation::Proceed;
+                };
+                let mut filter = self.filter.borrow_mut();
+                if typed != ' ' || !(filter.is_empty() || filter.ends_with(' ')) {
+                    filter.push(typed);
+                }
+                drop(filter);
+                self.mark();
+            }
         }
         glib::Propagation::Stop
     }
