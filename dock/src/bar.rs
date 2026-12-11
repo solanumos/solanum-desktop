@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, gio, glib};
-use solanum_common::look::layer_shell::{Edge as Side, KeyboardMode, LayerShell};
+use solanum_common::look::layer_shell::{Edge as Side, LayerShell};
 use solanum_common::look::{self, Edge, Layer};
 use solanum_common::words::t;
 
@@ -131,7 +131,6 @@ impl Bar {
         window.set_title(Some(&t("Dock", &[])));
         window.set_default_size(1, 1);
         look::layer(&window, Layer::Dock(Edge::Bottom), Some(monitor));
-        window.set_keyboard_mode(KeyboardMode::None);
         look::reserve(&window, show == Show::Always);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.add_css_class("apps");
