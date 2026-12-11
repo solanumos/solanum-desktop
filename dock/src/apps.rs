@@ -18,6 +18,7 @@ pub struct App {
     pub entry: Option<Entry>,
     pub name: String,
     pub windows: Vec<Window>,
+    pub pinned: bool,
 }
 
 impl App {
@@ -84,8 +85,23 @@ impl Entries {
     }
 }
 
-pub fn group(entries: &mut Entries, windows: &[Window]) -> Vec<App> {
+pub fn group(entries: &mut Entries, pinned: &[String], windows: &[Window]) -> Vec<App> {
     let mut apps: Vec<App> = Vec::new();
+    for name in pinned {
+        let Some(entry) = entries.find(name) else {
+            continue;
+        };
+        let key = entry.id.to_lowercase();
+        if apps.iter().all(|app| app.key != key) {
+            apps.push(App {
+                key,
+                name: entry.name.clone(),
+                entry: Some(entry),
+                windows: Vec::new(),
+                pinned: true,
+            });
+        }
+    }
     for window in windows {
         let entry = entries.find(&window.app);
         let key = match &entry {
@@ -105,6 +121,7 @@ pub fn group(entries: &mut Entries, windows: &[Window]) -> Vec<App> {
                 entry,
                 name,
                 windows: Vec::new(),
+                pinned: false,
             });
             apps.len() - 1
         });

@@ -41,6 +41,9 @@ fn class(widget: &impl IsA<gtk::Widget>, name: &str, on: bool) {
 
 fn said(app: &App) -> String {
     let mut parts = Vec::new();
+    if app.pinned {
+        parts.push(t("Pinned", &[]));
+    }
     match app.windows.len() {
         0 => {}
         1 => parts.push(t("1 window", &[])),

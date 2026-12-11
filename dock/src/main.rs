@@ -2,6 +2,7 @@ mod apps;
 mod bar;
 mod desk;
 mod events;
+mod settings;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -14,12 +15,14 @@ use solanum_common::{log, look, run};
 
 use apps::{App, Entries};
 use bar::{Act, Bar, Heard};
+use settings::Settings;
 
 const ID: &str = "org.solanumos.Dock";
 
 struct Dock {
     app: gtk::Application,
     sway: RefCell<Sway>,
+    settings: Settings,
     entries: RefCell<Entries>,
     apps: RefCell<Vec<App>>,
     last: RefCell<HashMap<String, i64>>,
@@ -35,7 +38,8 @@ impl Dock {
                 return;
             }
         };
-        let apps = apps::group(&mut self.entries.borrow_mut(), &desk.windows);
+        let pinned = &self.settings.pinned;
+        let apps = apps::group(&mut self.entries.borrow_mut(), pinned, &desk.windows);
         let mut last = self.last.borrow_mut();
         for app in &apps {
             if let Some(at) = app.focused() {
@@ -104,11 +108,12 @@ impl Dock {
     }
 }
 
-fn begin(app: &gtk::Application, sway: Sway) {
+fn begin(app: &gtk::Application, sway: Sway, settings: Settings) {
     std::mem::forget(app.hold());
     let dock = Rc::new(Dock {
         app: app.clone(),
         sway: RefCell::new(sway),
+        settings,
         entries: RefCell::default(),
         apps: RefCell::default(),
         last: RefCell::default(),
@@ -138,6 +143,7 @@ fn begin(app: &gtk::Application, sway: Sway) {
 
 fn main() -> glib::ExitCode {
     log::start("dock");
+    let settings = Settings::load();
     let sway = match Sway::connect() {
         Ok(sway) => sway,
         Err(error) => {
@@ -147,10 +153,10 @@ fn main() -> glib::ExitCode {
     };
     let app = gtk::Application::builder().application_id(ID).build();
     look::start(&app, "dock");
-    let waiting = RefCell::new(Some(sway));
+    let waiting = RefCell::new(Some((sway, settings)));
     app.connect_activate(move |app| {
-        if let Some(sway) = waiting.take() {
-            begin(app, sway);
+        if let Some((sway, settings)) = waiting.take() {
+            begin(app, sway, settings);
         }
     });
     app.run()
