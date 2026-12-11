@@ -6,10 +6,10 @@ use solanum_common::look::layer_shell::{KeyboardMode, LayerShell};
 use solanum_common::look::{self, Edge, Layer};
 use solanum_common::words::t;
 
-use crate::desk::Window;
+use crate::apps::App;
 
 struct Tile {
-    id: i64,
+    key: String,
     button: gtk::Button,
 }
 
@@ -19,13 +19,13 @@ pub struct Bar {
     tiles: RefCell<Vec<Tile>>,
 }
 
-fn picture(window: &Window) -> gtk::Widget {
-    let name = if window.app.is_empty() {
-        &window.title
-    } else {
-        &window.app
-    };
-    let letter: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
+fn picture(app: &App) -> gtk::Widget {
+    let letter: String = app
+        .name
+        .chars()
+        .take(1)
+        .flat_map(char::to_uppercase)
+        .collect();
     let label = gtk::Label::new(Some(&letter));
     label.add_css_class("word");
     label.add_css_class("letter");
@@ -33,9 +33,9 @@ fn picture(window: &Window) -> gtk::Widget {
 }
 
 impl Tile {
-    fn update(&self, window: &Window) {
+    fn update(&self, app: &App) {
         self.button
-            .update_property(&[gtk::accessible::Property::Label(&window.app)]);
+            .update_property(&[gtk::accessible::Property::Label(&app.name)]);
     }
 }
 
@@ -57,37 +57,37 @@ impl Bar {
         }
     }
 
-    pub fn show(&self, windows: &[Window]) {
+    pub fn show(&self, apps: &[App]) {
         let same = {
             let tiles = self.tiles.borrow();
-            tiles.len() == windows.len()
+            tiles.len() == apps.len()
                 && tiles
                     .iter()
-                    .zip(windows)
-                    .all(|(tile, window)| tile.id == window.id)
+                    .zip(apps)
+                    .all(|(tile, app)| tile.key == app.key)
         };
         if !same {
             while let Some(child) = self.row.first_child() {
                 self.row.remove(&child);
             }
-            let tiles = windows.iter().map(|window| self.tile(window)).collect();
+            let tiles = apps.iter().map(|app| self.tile(app)).collect();
             *self.tiles.borrow_mut() = tiles;
         }
-        for (tile, window) in self.tiles.borrow().iter().zip(windows) {
-            tile.update(window);
+        for (tile, app) in self.tiles.borrow().iter().zip(apps) {
+            tile.update(app);
         }
     }
 
-    fn tile(&self, window: &Window) -> Tile {
+    fn tile(&self, app: &App) -> Tile {
         let button = gtk::Button::new();
         button.add_css_class("app");
-        button.set_tooltip_text(Some(&window.app));
+        button.set_tooltip_text(Some(&app.name));
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
-        inside.append(&picture(window));
+        inside.append(&picture(app));
         button.set_child(Some(&inside));
         self.row.append(&button);
         Tile {
-            id: window.id,
+            key: app.key.clone(),
             button,
         }
     }

@@ -1,3 +1,4 @@
+mod apps;
 mod bar;
 mod desk;
 
@@ -28,8 +29,9 @@ impl Dock {
                 return;
             }
         };
+        let apps = apps::group(&desk.windows);
         for bar in self.bars.borrow().iter() {
-            bar.show(&desk.windows);
+            bar.show(&apps);
         }
     }
 
