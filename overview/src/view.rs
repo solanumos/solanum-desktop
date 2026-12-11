@@ -10,6 +10,7 @@ const GAP: i32 = 28;
 const CAPTION: i32 = 30;
 const MARGIN: i32 = 48;
 const INFO: i32 = 150;
+const HIDDEN: i32 = 72;
 
 #[derive(Default)]
 pub struct Names(HashMap<String, (String, Option<gio::Icon>)>);
@@ -128,8 +129,9 @@ impl View {
             .map_or(Area::default(), |space| space.screen);
         let several = desk.several();
         let count = desk.spaces.len() as i32;
+        let hidden = if desk.hidden.is_empty() { 0 } else { HIDDEN };
         let wide = size.0 - 2 * MARGIN;
-        let high = size.1 - 2 * MARGIN - INFO;
+        let high = size.1 - 2 * MARGIN - INFO - hidden;
         let (columns, width) = fit(count, wide, high, ratio(screen));
         view.columns = columns as usize;
         let height = (f64::from(width) / ratio(screen)) as i32;
@@ -146,6 +148,17 @@ impl View {
             row.append(&view.cell(space, (width, height), several, names));
         }
         view.root.append(&grid);
+        if !desk.hidden.is_empty() {
+            let shelf = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            shelf.set_halign(gtk::Align::Center);
+            shelf.append(&label(&t("Hidden", &[]), "heading"));
+            for win in &desk.hidden {
+                let (name, icon) = names.of(&win.app);
+                let button = window(win, &name, icon, (160, 40));
+                shelf.append(&button);
+            }
+            view.root.append(&shelf);
+        }
         view
     }
 

@@ -29,6 +29,7 @@ pub struct Space {
 #[derive(Default)]
 pub struct Desk {
     pub spaces: Vec<Space>,
+    pub hidden: Vec<Win>,
     pub output: Option<String>,
 }
 
@@ -124,6 +125,7 @@ pub fn read(sway: &mut Sway) -> Fallible<Desk> {
     });
     Ok(Desk {
         spaces,
+        hidden: inside(&tree, "__i3_scratch"),
         output: outputs
             .iter()
             .find(|output| output.focused)
