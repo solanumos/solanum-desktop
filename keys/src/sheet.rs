@@ -15,16 +15,21 @@ const PAGE: isize = 10;
 struct Item {
     binding: Binding,
     group: usize,
+    text: String,
 }
 
 pub struct Sheet {
     window: gtk::ApplicationWindow,
     sway: RefCell<Sway>,
     items: Vec<Item>,
+    rows: Vec<(usize, gtk::ListBoxRow)>,
+    headers: Vec<(usize, gtk::ListBoxRow)>,
+    filter: RefCell<String>,
     shown: RefCell<Vec<(usize, gtk::ListBoxRow)>>,
     chosen: Cell<Option<usize>>,
     list: gtk::ListBox,
     scrolled: gtk::ScrolledWindow,
+    search: gtk::Label,
     name: gtk::Label,
     command: gtk::Label,
     locked: gtk::Label,
@@ -78,6 +83,32 @@ fn header(group: usize) -> gtk::ListBoxRow {
     row
 }
 
+fn hints() -> gtk::FlowBox {
+    let hints = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .can_focus(false)
+        .max_children_per_line(8)
+        .column_spacing(16)
+        .halign(gtk::Align::Center)
+        .build();
+    hints.add_css_class("hints");
+    let pairs = [
+        ("Up Down", t("choose", &[])),
+        ("Enter", t("run it", &[])),
+        ("", t("type to filter", &[])),
+        ("Esc", t("close", &[])),
+    ];
+    for (keys, word) in pairs {
+        let pair = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+        for key in keys.split_whitespace() {
+            pair.append(&label(key, "key"));
+        }
+        pair.append(&label(&word, "hint"));
+        hints.append(&pair);
+    }
+    hints
+}
+
 impl Sheet {
     pub fn open(app: &gtk::Application) -> Fallible<Rc<Sheet>> {
         let sway = Sway::connect()?;
@@ -85,7 +116,18 @@ impl Sheet {
             .into_iter()
             .map(|binding| {
                 let group = groups::group(&binding);
-                Item { binding, group }
+                let text = format!(
+                    "{} {} {} {}",
+                    binding.chord,
+                    binding.name,
+                    binding.command,
+                    groups::name(group)
+                );
+                Item {
+                    binding,
+                    group,
+                    text: text.to_lowercase(),
+                }
             })
             .collect();
         let window = gtk::ApplicationWindow::new(app);
@@ -95,6 +137,10 @@ impl Sheet {
         root.add_css_class("sheet");
         let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
         top.append(&label(&t("Keys", &[]), "title"));
+        let search = label("", "hint");
+        search.set_hexpand(true);
+        search.set_xalign(1.0);
+        top.append(&search);
         root.append(&top);
         let middle = gtk::Box::new(gtk::Orientation::Horizontal, 32);
         middle.set_vexpand(true);
@@ -138,21 +184,26 @@ impl Sheet {
         }
         middle.append(&side);
         root.append(&middle);
+        root.append(&hints());
         window.set_child(Some(&root));
         let sheet = Rc::new(Sheet {
             window,
             sway: RefCell::new(sway),
             items,
-            shown: RefCell::new(rows),
+            rows,
+            headers,
+            filter: RefCell::default(),
+            shown: RefCell::default(),
             chosen: Cell::new(None),
             list,
             scrolled,
+            search,
             name,
             command,
             locked,
         });
         sheet.listen();
-        sheet.step(0);
+        sheet.fill();
         sheet.window.present();
         Ok(sheet)
     }
@@ -161,8 +212,8 @@ impl Sheet {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        keys.connect_key_pressed(move |_, key, _, _| match weak.upgrade() {
-            Some(sheet) => sheet.key(key),
+        keys.connect_key_pressed(move |_, key, _, state| match weak.upgrade() {
+            Some(sheet) => sheet.key(key, state),
             None => glib::Propagation::Proceed,
         });
         self.window.add_controller(keys);
@@ -190,13 +241,46 @@ impl Sheet {
         });
     }
 
+    fn fill(&self) {
+        let filter = self.filter.borrow().to_lowercase();
+        let words: Vec<&str> = filter.split_whitespace().collect();
+        let mut shown = Vec::new();
+        for (at, row) in &self.rows {
+            let fits = words.iter().all(|word| self.items[*at].text.contains(word));
+            row.set_visible(fits);
+            if fits {
+                shown.push((*at, row.clone()));
+            }
+        }
+        for (group, header) in &self.headers {
+            header.set_visible(shown.iter().any(|(at, _)| self.items[*at].group == *group));
+        }
+        let chosen = self
+            .chosen
+            .get()
+            .filter(|at| shown.iter().any(|(each, _)| each == at))
+            .or_else(|| shown.first().map(|(at, _)| *at));
+        *self.shown.borrow_mut() = shown;
+        if filter.is_empty() {
+            self.search.set_text(&t("Type to filter", &[]));
+        } else {
+            self.search.set_text(&t("Filter: %s", &[&filter]));
+        }
+        self.choose(chosen);
+    }
+
     fn choose(&self, at: Option<usize>) {
         self.chosen.set(at);
         let shown = self.shown.borrow();
         let found = at.and_then(|at| shown.iter().find(|(each, _)| *each == at));
         let Some((at, row)) = found else {
             self.list.select_row(None::<&gtk::ListBoxRow>);
-            self.name.set_text(&t("No keys are set", &[]));
+            let filter = self.filter.borrow();
+            self.name.set_text(&if filter.is_empty() {
+                t("No keys are set", &[])
+            } else {
+                t("Nothing matches %s", &[&*filter])
+            });
             self.command.set_text("");
             self.locked.set_text("");
             return;
@@ -244,7 +328,11 @@ impl Sheet {
         self.choose(Some(next));
     }
 
-    fn key(&self, key: gdk::Key) -> glib::Propagation {
+    fn key(&self, key: gdk::Key, state: gdk::ModifierType) -> glib::Propagation {
+        let held = gdk::ModifierType::CONTROL_MASK
+            | gdk::ModifierType::ALT_MASK
+            | gdk::ModifierType::SUPER_MASK
+            | gdk::ModifierType::META_MASK;
         match key {
             gdk::Key::Up => self.step(-1),
             gdk::Key::Down => self.step(1),
@@ -253,8 +341,27 @@ impl Sheet {
             gdk::Key::Home => self.step(isize::MIN),
             gdk::Key::End => self.step(isize::MAX),
             gdk::Key::Return | gdk::Key::KP_Enter => self.run(),
+            gdk::Key::Escape if !self.filter.borrow().is_empty() => {
+                self.filter.borrow_mut().clear();
+                self.fill();
+            }
             gdk::Key::Escape => self.close(),
-            _ => return glib::Propagation::Proceed,
+            gdk::Key::BackSpace => {
+                self.filter.borrow_mut().pop();
+                self.fill();
+            }
+            _ => {
+                let typed = key.to_unicode().filter(|c| !c.is_control());
+                let Some(typed) = typed.filter(|_| !state.intersects(held)) else {
+                    return glib::Propagation::Proceed;
+                };
+                let mut filter = self.filter.borrow_mut();
+                if typed != ' ' || !(filter.is_empty() || filter.ends_with(' ')) {
+                    filter.push(typed);
+                }
+                drop(filter);
+                self.fill();
+            }
         }
         glib::Propagation::Stop
     }
