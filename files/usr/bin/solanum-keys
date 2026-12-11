@@ -25,7 +25,7 @@ expand() {
           seen[$real]=1
           expand "$path" $((depth + 1))
         fi
-      done < <(compgen -G "$pattern" || true)
+      done < <(compgen -G "$pattern" | LC_ALL=C sort || true)
     else
       printf '%s\n' "$line"
     fi
