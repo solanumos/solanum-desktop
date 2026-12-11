@@ -14,6 +14,20 @@ list.keys row {
   padding: 4px 8px;
 }
 
+list.keys row:selected {
+  background-color: var(--ink);
+  color: var(--paper);
+}
+
+list.keys row:selected label.key {
+  border-color: var(--paper);
+  color: var(--paper);
+}
+
 list.keys row.group {
   padding-top: 16px;
+}
+
+label.code {
+  color: var(--soft);
 }

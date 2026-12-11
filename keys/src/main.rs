@@ -43,7 +43,10 @@ fn main() -> glib::ExitCode {
             sheet.close();
             return;
         }
-        *open.borrow_mut() = Some(Sheet::open(app));
+        match Sheet::open(app) {
+            Ok(sheet) => *open.borrow_mut() = Some(sheet),
+            Err(error) => log::error(format_args!("Sway can't be reached: {error}")),
+        }
     });
     app.run_with_args::<&str>(&[])
 }
