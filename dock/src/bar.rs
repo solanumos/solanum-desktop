@@ -8,6 +8,7 @@ use solanum_common::look::{self, Edge, Layer};
 use solanum_common::words::t;
 
 use crate::apps::App;
+use crate::desk::Screen;
 
 const MARKS: usize = 3;
 
@@ -25,6 +26,7 @@ struct Tile {
 }
 
 pub struct Bar {
+    pub output: String,
     window: gtk::ApplicationWindow,
     row: gtk::Box,
     tiles: RefCell<Vec<Tile>>,
@@ -110,7 +112,12 @@ impl Tile {
 }
 
 impl Bar {
-    pub fn new(app: &gtk::Application, monitor: &gdk::Monitor, heard: Heard) -> Bar {
+    pub fn new(
+        app: &gtk::Application,
+        monitor: &gdk::Monitor,
+        output: String,
+        heard: Heard,
+    ) -> Bar {
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Dock", &[])));
         window.set_default_size(1, 1);
@@ -119,8 +126,8 @@ impl Bar {
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.add_css_class("apps");
         window.set_child(Some(&row));
-        window.set_visible(true);
         Bar {
+            output,
             window,
             row,
             tiles: RefCell::default(),
@@ -180,6 +187,10 @@ impl Bar {
             button,
             marks,
         }
+    }
+
+    pub fn place(&self, screen: Screen) {
+        self.window.set_visible(screen.empty && !screen.full);
     }
 
     pub fn close(&self) {

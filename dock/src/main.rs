@@ -48,6 +48,7 @@ impl Dock {
         }
         for bar in self.bars.borrow().iter() {
             bar.show(&apps);
+            bar.place(desk.screens.get(&bar.output).copied().unwrap_or_default());
         }
         *self.apps.borrow_mut() = apps;
     }
@@ -95,13 +96,16 @@ impl Dock {
         };
         let mut bars = Vec::new();
         for monitor in display.monitors().iter::<gdk::Monitor>().flatten() {
+            let Some(output) = monitor.connector() else {
+                continue;
+            };
             let weak = Rc::downgrade(self);
             let heard: Heard = Rc::new(move |act| {
                 if let Some(dock) = weak.upgrade() {
                     dock.act(&act);
                 }
             });
-            bars.push(Bar::new(&self.app, &monitor, heard));
+            bars.push(Bar::new(&self.app, &monitor, output.into(), heard));
         }
         *self.bars.borrow_mut() = bars;
         self.refresh();

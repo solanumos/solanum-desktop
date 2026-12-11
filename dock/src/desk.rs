@@ -1,4 +1,6 @@
-use solanum_common::sway::{Fallible, Node, Sway};
+use std::collections::HashMap;
+
+use solanum_common::sway::{Fallible, Node, NodeType, Sway};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Window {
@@ -9,9 +11,16 @@ pub struct Window {
     pub urgent: bool,
 }
 
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Screen {
+    pub empty: bool,
+    pub full: bool,
+}
+
 #[derive(Default)]
 pub struct Desk {
     pub windows: Vec<Window>,
+    pub screens: HashMap<String, Screen>,
 }
 
 fn children(node: &Node) -> impl Iterator<Item = &Node> {
@@ -25,6 +34,13 @@ fn views<'a>(node: &'a Node, found: &mut Vec<&'a Node>) {
     for child in children(node) {
         views(child, found);
     }
+}
+
+fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
+    if node.node_type == NodeType::Workspace && node.name.as_deref() == Some(name) {
+        return Some(node);
+    }
+    children(node).find_map(|child| named(child, name))
 }
 
 fn app(node: &Node) -> String {
@@ -53,5 +69,22 @@ pub fn read(sway: &mut Sway) -> Fallible<Desk> {
             urgent: node.urgent,
         })
         .collect();
-    Ok(Desk { windows })
+    let everywhere = all.iter().any(|node| node.fullscreen_mode == Some(2));
+    let mut screens = HashMap::new();
+    for workspace in sway.workspaces()? {
+        if !workspace.visible {
+            continue;
+        }
+        let mut inside = Vec::new();
+        if let Some(node) = named(&tree, &workspace.name) {
+            views(node, &mut inside);
+        }
+        let full = everywhere || inside.iter().any(|node| node.fullscreen_mode == Some(1));
+        let screen = Screen {
+            empty: inside.is_empty(),
+            full,
+        };
+        screens.insert(workspace.output, screen);
+    }
+    Ok(Desk { windows, screens })
 }
