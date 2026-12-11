@@ -160,6 +160,53 @@ impl Overview {
         self.mark();
     }
 
+    fn climb(&self, by: isize) {
+        let shown = self.shown();
+        let Some(current) = self.current(&shown) else {
+            return;
+        };
+        let columns = self
+            .view
+            .borrow()
+            .as_ref()
+            .map_or(1, |view| view.columns.max(1));
+        let desk = self.desk.borrow();
+        let count = desk.spaces.len();
+        let rows = count.div_ceil(columns);
+        let slot = desk
+            .spaces
+            .iter()
+            .position(|space| space.windows.iter().any(|win| win.id == current));
+        let (row, column) = slot.map_or((rows, 0), |slot| (slot / columns, slot % columns));
+        let mut next = row.checked_add_signed(by);
+        while let Some(row) = next.filter(|row| *row <= rows) {
+            let found = if row == rows {
+                desk.hidden
+                    .iter()
+                    .map(|win| win.id)
+                    .find(|id| shown.contains(id))
+            } else {
+                let mut slots: Vec<usize> =
+                    (row * columns..((row + 1) * columns).min(count)).collect();
+                slots.sort_by_key(|slot| (slot % columns).abs_diff(column));
+                slots.into_iter().find_map(|slot| {
+                    let space = &desk.spaces[slot];
+                    shown
+                        .iter()
+                        .copied()
+                        .find(|id| space.windows.iter().any(|win| win.id == *id))
+                })
+            };
+            if let Some(id) = found {
+                self.chosen.set(Some(id));
+                drop(desk);
+                self.mark();
+                return;
+            }
+            next = row.checked_add_signed(by);
+        }
+    }
+
     fn key(self: &Rc<Self>, key: gdk::Key, _: u32, _: gdk::ModifierType) -> glib::Propagation {
         let shown = self.shown();
         let current = self.current(&shown);
@@ -168,6 +215,8 @@ impl Overview {
             gdk::Key::Right | gdk::Key::Tab => self.step(1),
             gdk::Key::Home => self.step(isize::MIN),
             gdk::Key::End => self.step(isize::MAX),
+            gdk::Key::Up => self.climb(-1),
+            gdk::Key::Down => self.climb(1),
             gdk::Key::Escape => self.close(),
             gdk::Key::Return | gdk::Key::KP_Enter => {
                 if let Some(id) = current {
