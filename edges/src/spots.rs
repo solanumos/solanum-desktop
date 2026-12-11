@@ -58,11 +58,22 @@ pub fn strips(screen: &Screen, screens: &[Screen]) -> Vec<Spot> {
         .collect()
 }
 
-pub fn zone(edge: Edge) -> &'static str {
+pub fn zone(edge: Edge, area: Rect, x: i32, y: i32, top: &'static str) -> &'static str {
+    let near = |from: i32, length: i32| i64::from(from) * 4 < i64::from(length);
+    let (left, right) = (x - area.x, area.x + area.width - x);
+    let (up, down) = (y - area.y, area.y + area.height - y);
     match edge {
+        Edge::Left if near(up, area.height) => "top-left",
+        Edge::Left if near(down, area.height) => "bottom-left",
         Edge::Left => "left",
+        Edge::Right if near(up, area.height) => "top-right",
+        Edge::Right if near(down, area.height) => "bottom-right",
         Edge::Right => "right",
-        Edge::Top => "full",
+        Edge::Top if near(left, area.width) => "top-left",
+        Edge::Top if near(right, area.width) => "top-right",
+        Edge::Top => top,
+        Edge::Bottom if near(left, area.width) => "bottom-left",
+        Edge::Bottom if near(right, area.width) => "bottom-right",
         Edge::Bottom => "bottom",
     }
 }

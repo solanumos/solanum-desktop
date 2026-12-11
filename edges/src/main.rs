@@ -1,3 +1,4 @@
+mod settings;
 mod spots;
 
 use std::collections::HashMap;
@@ -7,6 +8,7 @@ use solanum_common::log;
 use solanum_common::pixels::{self, Act, Canvas, Input, Place, Program, Screen, Surface};
 use solanum_common::sway::{self, Fallible, GAP, Node, NodeType, Rect, Sway};
 
+use settings::Settings;
 use spots::Spot;
 
 fn frame(node: &Node) -> Rect {
@@ -41,6 +43,7 @@ fn floating(node: &Node, found: &mut HashMap<i64, Rect>) {
 
 struct Edges {
     sway: Sway,
+    settings: Settings,
     screens: Vec<Screen>,
     spots: HashMap<String, Vec<Spot>>,
     seen: HashMap<i64, Rect>,
@@ -50,6 +53,7 @@ impl Edges {
     fn new() -> Fallible<Edges> {
         let mut edges = Edges {
             sway: Sway::connect()?,
+            settings: Settings::load(),
             screens: Vec::new(),
             spots: HashMap::new(),
             seen: HashMap::new(),
@@ -112,7 +116,7 @@ impl Edges {
         let (x, y) = (left + x.floor() as i32, top + y.floor() as i32);
         let Spot::Strip(edge) = spot;
         let outer = spots::outer(edge, screen, &self.screens, x, y);
-        let zone = spots::zone(edge);
+        let zone = spots::zone(edge, screen.area, x, y, self.settings.top);
         let output = screen.name.clone();
         let tree = self.sway.tree()?;
         let window = focused(&tree).filter(|window| outer && self.dropped(window, x, y));
