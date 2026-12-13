@@ -1,4 +1,4 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-exec fuzzel --dmenu --config "$(/usr/lib/solanum/config desktop fuzzel.ini)" --prompt "${1:-}> " "${@:2}"
+exec fuzzel --dmenu --log-level=none --log-no-syslog --config "$(/usr/lib/solanum/config desktop fuzzel.ini)" --prompt "${1:-}> " "${@:2}" 2>/dev/null
