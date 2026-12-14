@@ -22,6 +22,8 @@ use spots::{Corner, Spot};
 const SETTLE: Duration = Duration::from_millis(100);
 const BACK: Duration = Duration::from_secs(1);
 const LONGEST: Duration = Duration::from_secs(8);
+const FRESH: Duration = Duration::from_millis(100);
+const LONGEST_REST: Duration = Duration::from_secs(32);
 
 fn frame(node: &Node) -> Rect {
     let rect = Rect::from(node.rect);
@@ -143,6 +145,8 @@ struct Edges {
     settle: Option<Instant>,
     away: Option<Instant>,
     pause: Duration,
+    rest: Duration,
+    drawn: Option<Instant>,
     back: HashMap<String, String>,
 }
 
@@ -169,6 +173,8 @@ impl Edges {
             settle: None,
             away: None,
             pause: BACK,
+            rest: BACK,
+            drawn: None,
             back: HashMap::new(),
         };
         let tree = edges.sway.tree()?;
@@ -319,8 +325,17 @@ impl Edges {
     }
 
     fn give_way(&mut self) -> Act {
-        self.away = Some(Instant::now() + self.pause);
-        self.pause = (self.pause * 2).min(LONGEST);
+        let resting = self.drawn.is_some_and(|at| at.elapsed() < FRESH);
+        let wait = if resting {
+            (self.rest * 2).min(LONGEST_REST)
+        } else {
+            self.pause
+        };
+        if !resting {
+            self.pause = (self.pause * 2).min(LONGEST);
+        }
+        self.rest = wait;
+        self.away = Some(Instant::now() + wait);
         Act::QUIT
     }
 
@@ -483,6 +498,7 @@ impl Program for Loop {
     type Message = ();
 
     fn draw(&mut self, _place: &Place, canvas: &mut Canvas<'_>) {
+        self.0.borrow_mut().drawn = Some(Instant::now());
         canvas.clear();
     }
 
