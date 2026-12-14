@@ -1,0 +1,46 @@
+window.overlay {
+  background-color: var(--paper);
+}
+
+.sheet {
+  margin: 48px;
+}
+
+list.keys {
+  background-color: transparent;
+}
+
+list.keys row {
+  padding: 4px 8px;
+}
+
+list.keys row:selected {
+  background-color: var(--ink);
+  color: var(--paper);
+}
+
+list.keys row:selected label.key {
+  border-color: var(--paper);
+  color: var(--paper);
+}
+
+list.keys row.group {
+  padding-top: 16px;
+}
+
+.board label.cap {
+  padding: 0;
+  border: 1px solid var(--line);
+  color: var(--soft);
+  font-size: 11px;
+}
+
+.board label.cap.lit {
+  border-color: var(--ink);
+  background-color: var(--ink);
+  color: var(--paper);
+}
+
+label.code {
+  color: var(--soft);
+}

@@ -1,0 +1,459 @@
+mod desk;
+mod view;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+
+use solanum_common::log;
+use solanum_common::look::gtk::prelude::*;
+use solanum_common::look::gtk::{self, gdk, glib, graphene};
+use solanum_common::look::{self, Layer};
+use solanum_common::sway::{Fallible, Sway};
+use solanum_common::words::t;
+
+use desk::{Desk, Win};
+use view::{Act, Heard, Names, Target, View};
+
+const ID: &str = "org.solanumos.Overview";
+const DRAG: f64 = 10.0;
+
+fn quote(name: &str) -> String {
+    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+}
+
+fn workspace(target: &Target) -> String {
+    match target {
+        Target::Number(number) => format!("workspace number {number}"),
+        Target::Name(name) => format!("workspace {}", quote(name)),
+    }
+}
+
+fn order(desk: &Desk) -> Vec<&Win> {
+    let mut all = Vec::new();
+    for space in &desk.spaces {
+        let mut windows: Vec<&Win> = space.windows.iter().collect();
+        windows.sort_by_key(|win| (win.area.y, win.area.x));
+        all.extend(windows);
+    }
+    all.extend(&desk.hidden);
+    all
+}
+
+struct Overview {
+    window: gtk::ApplicationWindow,
+    size: (i32, i32),
+    sway: RefCell<Sway>,
+    names: RefCell<Names>,
+    desk: RefCell<Desk>,
+    view: RefCell<Option<View>>,
+    filter: RefCell<String>,
+    chosen: Cell<Option<i64>>,
+    lifted: Cell<Option<(i64, f64, f64)>>,
+    moving: Cell<bool>,
+}
+
+impl Overview {
+    fn open(app: &gtk::Application) -> Fallible<Rc<Overview>> {
+        let mut sway = Sway::connect()?;
+        let desk = desk::read(&mut sway)?;
+        let monitor = gdk::Display::default().and_then(|display| {
+            display
+                .monitors()
+                .iter::<gdk::Monitor>()
+                .flatten()
+                .find(|monitor| monitor.connector().as_deref() == desk.output.as_deref())
+        });
+        let size = monitor.as_ref().map_or((1280, 720), |monitor| {
+            let area = monitor.geometry();
+            (area.width(), area.height())
+        });
+        let window = gtk::ApplicationWindow::new(app);
+        window.set_title(Some(&t("Overview", &[])));
+        look::layer(&window, Layer::Overlay, monitor.as_ref());
+        let overview = Rc::new(Overview {
+            window,
+            size,
+            sway: RefCell::new(sway),
+            names: RefCell::default(),
+            chosen: Cell::new(desk.focused),
+            desk: RefCell::new(desk),
+            view: RefCell::default(),
+            filter: RefCell::default(),
+            lifted: Cell::default(),
+            moving: Cell::new(false),
+        });
+        overview.listen();
+        overview.build();
+        overview.window.present();
+        Ok(overview)
+    }
+
+    fn listen(self: &Rc<Self>) {
+        let keys = gtk::EventControllerKey::new();
+        keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        keys.connect_key_pressed(move |_, key, code, state| match weak.upgrade() {
+            Some(overview) => overview.key(key, code, state),
+            None => glib::Propagation::Proceed,
+        });
+        self.window.add_controller(keys);
+        let click = gtk::GestureClick::new();
+        let weak = Rc::downgrade(self);
+        click.connect_released(move |_, _, x, y| {
+            if let Some(overview) = weak.upgrade() {
+                match overview.target(x, y, None) {
+                    Some(target) => overview.visit(&target),
+                    None => overview.close(),
+                }
+            }
+        });
+        self.window.add_controller(click);
+        let flags =
+            gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE;
+        let scroll = gtk::EventControllerScroll::new(flags);
+        let weak = Rc::downgrade(self);
+        scroll.connect_scroll(move |_, _, dy| {
+            if let Some(overview) = weak.upgrade() {
+                if dy != 0.0 {
+                    overview.step(if dy > 0.0 { 1 } else { -1 });
+                }
+            }
+            glib::Propagation::Stop
+        });
+        self.window.add_controller(scroll);
+        self.window.add_controller(self.drag());
+    }
+
+    fn drag(self: &Rc<Self>) -> gtk::GestureDrag {
+        let drag = gtk::GestureDrag::new();
+        drag.set_propagation_phase(gtk::PropagationPhase::Capture);
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_begin(move |gesture, x, y| {
+            let Some(overview) = weak.upgrade() else {
+                return;
+            };
+            overview.moving.set(false);
+            let found = overview.inside(x, y).and_then(|(x, y)| {
+                let view = overview.view.borrow();
+                view.as_ref()?.window_at(x, y)
+            });
+            match found {
+                Some(id) => overview.lifted.set(Some((id, x, y))),
+                None => {
+                    overview.lifted.set(None);
+                    gesture.set_state(gtk::EventSequenceState::Denied);
+                }
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_update(move |gesture, dx, dy| {
+            let Some(overview) = weak.upgrade() else {
+                return;
+            };
+            let Some((id, x, y)) = overview.lifted.get() else {
+                return;
+            };
+            if !overview.moving.get() {
+                if dx.hypot(dy) < DRAG {
+                    return;
+                }
+                overview.moving.set(true);
+                gesture.set_state(gtk::EventSequenceState::Claimed);
+            }
+            let target = overview.target(x + dx, y + dy, Some(id));
+            if let Some(view) = overview.view.borrow().as_ref() {
+                view.aim(target.as_ref(), Some(id));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_end(move |_, dx, dy| {
+            let Some(overview) = weak.upgrade() else {
+                return;
+            };
+            let Some((id, x, y)) = overview.lifted.take() else {
+                return;
+            };
+            if !overview.moving.replace(false) {
+                return;
+            }
+            if let Some(view) = overview.view.borrow().as_ref() {
+                view.aim(None, None);
+            }
+            if let Some(target) = overview.target(x + dx, y + dy, Some(id)) {
+                overview.send(id, &target);
+            }
+        });
+        drag
+    }
+
+    fn inside(&self, x: f64, y: f64) -> Option<(f64, f64)> {
+        let view = self.view.borrow();
+        let root = &view.as_ref()?.root;
+        let point = graphene::Point::new(x as f32, y as f32);
+        let point = self.window.compute_point(root, &point)?;
+        Some((f64::from(point.x()), f64::from(point.y())))
+    }
+
+    fn target(&self, x: f64, y: f64, lifted: Option<i64>) -> Option<Target> {
+        let (x, y) = self.inside(x, y)?;
+        let target = self.view.borrow().as_ref()?.target_at(x, y)?;
+        let desk = self.desk.borrow();
+        let home = lifted.and_then(|id| desk.space_of(id));
+        match (&target, home) {
+            (Target::Name(name), Some(space)) if *name == space.name => None,
+            _ => Some(target),
+        }
+    }
+
+    fn build(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let heard: Heard = Rc::new(move |act| {
+            if let Some(overview) = weak.upgrade() {
+                match act {
+                    Act::Go(id) => overview.go(id),
+                    Act::Visit(target) => overview.visit(&target),
+                }
+            }
+        });
+        let view = View::build(
+            &self.desk.borrow(),
+            &mut self.names.borrow_mut(),
+            self.size,
+            &heard,
+        );
+        self.window.set_child(Some(&view.root));
+        *self.view.borrow_mut() = Some(view);
+        self.mark();
+    }
+
+    fn refresh(self: &Rc<Self>) {
+        match desk::read(&mut self.sway.borrow_mut()) {
+            Ok(desk) => *self.desk.borrow_mut() = desk,
+            Err(error) => log::warn(format_args!("Sway's windows couldn't be read: {error}")),
+        }
+        self.build();
+    }
+
+    fn shown(&self) -> Vec<i64> {
+        let desk = self.desk.borrow();
+        let filter = self.filter.borrow().to_lowercase();
+        let words: Vec<&str> = filter.split_whitespace().collect();
+        let mut names = self.names.borrow_mut();
+        let hidden = t("Hidden", &[]);
+        order(&desk)
+            .into_iter()
+            .filter(|win| {
+                let place = desk.space_of(win.id).map_or(&hidden, |space| &space.name);
+                let name = names.of(&win.app).0;
+                let text = format!("{} {} {name} {place}", win.title, win.app).to_lowercase();
+                words.iter().all(|word| text.contains(word))
+            })
+            .map(|win| win.id)
+            .collect()
+    }
+
+    fn current(&self, shown: &[i64]) -> Option<i64> {
+        let chosen = self.chosen.get().filter(|id| shown.contains(id));
+        chosen.or_else(|| shown.first().copied())
+    }
+
+    fn mark(&self) {
+        let shown = self.shown();
+        let current = self.current(&shown);
+        let desk = self.desk.borrow();
+        let filter = self.filter.borrow();
+        let all = order(&desk);
+        let found = all.iter().find(|win| Some(win.id) == current);
+        let heading = match found {
+            Some(win) => win.title.clone(),
+            None if all.is_empty() => t("No windows are open", &[]),
+            None if !filter.is_empty() => t("Nothing matches %s", &[&*filter]),
+            None => String::new(),
+        };
+        let mut parts = Vec::new();
+        if let Some(win) = found {
+            parts.push(self.names.borrow_mut().of(&win.app).0);
+            parts.push(match desk.space_of(win.id) {
+                Some(space) if desk.several() => {
+                    t("Workspace %s on %s", &[&space.name, &space.output])
+                }
+                Some(space) => t("Workspace %s", &[&space.name]),
+                None => t("Hidden", &[]),
+            });
+            if !filter.is_empty() {
+                parts.push(t("Filter: %s", &[&*filter]));
+            }
+        }
+        if let Some(view) = self.view.borrow().as_ref() {
+            view.mark(current, &shown, &heading, &parts.join(" · "));
+        }
+    }
+
+    fn step(&self, by: isize) {
+        let shown = self.shown();
+        let Some(last) = shown.len().checked_sub(1) else {
+            return;
+        };
+        let at = self
+            .current(&shown)
+            .and_then(|id| shown.iter().position(|each| *each == id))
+            .unwrap_or(0);
+        let next = at.saturating_add_signed(by).min(last);
+        self.chosen.set(Some(shown[next]));
+        self.mark();
+    }
+
+    fn climb(&self, by: isize) {
+        let shown = self.shown();
+        let Some(current) = self.current(&shown) else {
+            return;
+        };
+        let columns = self
+            .view
+            .borrow()
+            .as_ref()
+            .map_or(1, |view| view.columns.max(1));
+        let desk = self.desk.borrow();
+        let count = desk.spaces.len();
+        let rows = count.div_ceil(columns);
+        let slot = desk
+            .spaces
+            .iter()
+            .position(|space| space.windows.iter().any(|win| win.id == current));
+        let (row, column) = slot.map_or((rows, 0), |slot| (slot / columns, slot % columns));
+        let mut next = row.checked_add_signed(by);
+        while let Some(row) = next.filter(|row| *row <= rows) {
+            let found = if row == rows {
+                desk.hidden
+                    .iter()
+                    .map(|win| win.id)
+                    .find(|id| shown.contains(id))
+            } else {
+                let mut slots: Vec<usize> =
+                    (row * columns..((row + 1) * columns).min(count)).collect();
+                slots.sort_by_key(|slot| (slot % columns).abs_diff(column));
+                slots.into_iter().find_map(|slot| {
+                    let space = &desk.spaces[slot];
+                    shown
+                        .iter()
+                        .copied()
+                        .find(|id| space.windows.iter().any(|win| win.id == *id))
+                })
+            };
+            if let Some(id) = found {
+                self.chosen.set(Some(id));
+                drop(desk);
+                self.mark();
+                return;
+            }
+            next = row.checked_add_signed(by);
+        }
+    }
+
+    fn key(
+        self: &Rc<Self>,
+        key: gdk::Key,
+        code: u32,
+        state: gdk::ModifierType,
+    ) -> glib::Propagation {
+        let control = state.contains(gdk::ModifierType::CONTROL_MASK);
+        let held = gdk::ModifierType::CONTROL_MASK
+            | gdk::ModifierType::ALT_MASK
+            | gdk::ModifierType::SUPER_MASK
+            | gdk::ModifierType::META_MASK;
+        let shown = self.shown();
+        let current = self.current(&shown);
+        let digit = key
+            .to_unicode()
+            .and_then(|typed| typed.to_digit(10))
+            .map(|digit| if digit == 0 { 10 } else { digit as i32 })
+            .or_else(|| (10..=19).contains(&code).then(|| code as i32 - 9));
+        match key {
+            _ if control && digit.is_some() => {
+                if let (Some(id), Some(number)) = (current, digit) {
+                    self.send(id, &Target::Number(number));
+                }
+            }
+            gdk::Key::Left | gdk::Key::ISO_Left_Tab => self.step(-1),
+            gdk::Key::Right | gdk::Key::Tab => self.step(1),
+            gdk::Key::Home => self.step(isize::MIN),
+            gdk::Key::End => self.step(isize::MAX),
+            gdk::Key::Up => self.climb(-1),
+            gdk::Key::Down => self.climb(1),
+            gdk::Key::Escape if !self.filter.borrow().is_empty() => {
+                self.filter.borrow_mut().clear();
+                self.mark();
+            }
+            gdk::Key::Escape => self.close(),
+            gdk::Key::Return | gdk::Key::KP_Enter => {
+                if let Some(id) = current {
+                    self.go(id);
+                }
+            }
+            gdk::Key::BackSpace => {
+                self.filter.borrow_mut().pop();
+                self.mark();
+            }
+            _ => {
+                let typed = key.to_unicode().filter(|c| !c.is_control());
+                let Some(typed) = typed.filter(|_| !state.intersects(held)) else {
+                    return glib::Propagation::Proceed;
+                };
+                let mut filter = self.filter.borrow_mut();
+                if typed != ' ' || !(filter.is_empty() || filter.ends_with(' ')) {
+                    filter.push(typed);
+                }
+                drop(filter);
+                self.mark();
+            }
+        }
+        glib::Propagation::Stop
+    }
+
+    fn run(&self, command: &str) {
+        if let Err(error) = self.sway.borrow_mut().run(command) {
+            log::warn(format_args!("{command}: {error}"));
+        }
+    }
+
+    fn go(&self, id: i64) {
+        self.run(&format!("[con_id={id}] focus"));
+        self.close();
+    }
+
+    fn visit(&self, target: &Target) {
+        self.run(&workspace(target));
+        self.close();
+    }
+
+    fn send(self: &Rc<Self>, id: i64, target: &Target) {
+        self.run(&format!(
+            "[con_id={id}] move container to {}",
+            workspace(target)
+        ));
+        self.chosen.set(Some(id));
+        self.refresh();
+    }
+
+    fn close(&self) {
+        self.window.destroy();
+    }
+}
+
+fn main() -> glib::ExitCode {
+    log::start("overview");
+    let app = gtk::Application::builder().application_id(ID).build();
+    look::start(&app, "overview");
+    let open: RefCell<Option<Rc<Overview>>> = RefCell::default();
+    app.connect_activate(move |app| {
+        if let Some(overview) = open.borrow().as_ref() {
+            overview.close();
+            return;
+        }
+        match Overview::open(app) {
+            Ok(overview) => *open.borrow_mut() = Some(overview),
+            Err(error) => log::error(format_args!("Sway can't be reached: {error}")),
+        }
+    });
+    app.run()
+}

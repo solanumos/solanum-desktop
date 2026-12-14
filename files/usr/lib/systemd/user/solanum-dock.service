@@ -1,0 +1,11 @@
+[Unit]
+Description=The dock, with pinned apps and open windows at the foot of each screen
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/solanum-dock
+Restart=on-failure
+
+[Install]
+WantedBy=solanum-session.target

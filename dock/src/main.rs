@@ -1,0 +1,189 @@
+mod apps;
+mod bar;
+mod desk;
+mod events;
+mod settings;
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::rc::Rc;
+
+use solanum_common::look::gtk::prelude::*;
+use solanum_common::look::gtk::{self, gdk, glib};
+use solanum_common::sway::Sway;
+use solanum_common::{log, look, run};
+
+use apps::{App, Entries};
+use bar::{Act, Bar, Heard};
+use settings::{Settings, Show};
+
+const ID: &str = "org.solanumos.Dock";
+
+struct Dock {
+    app: gtk::Application,
+    sway: RefCell<Sway>,
+    settings: Settings,
+    entries: RefCell<Entries>,
+    apps: RefCell<Vec<App>>,
+    last: RefCell<HashMap<String, i64>>,
+    bars: RefCell<Vec<Rc<Bar>>>,
+}
+
+impl Dock {
+    fn refresh(&self) {
+        let desk = match desk::read(&mut self.sway.borrow_mut()) {
+            Ok(desk) => desk,
+            Err(error) => {
+                log::warn(format_args!("Sway's windows couldn't be read: {error}"));
+                return;
+            }
+        };
+        let pinned = &self.settings.pinned;
+        let apps = apps::group(&mut self.entries.borrow_mut(), pinned, &desk.windows);
+        let mut last = self.last.borrow_mut();
+        for app in &apps {
+            if let Some(at) = app.focused() {
+                last.insert(app.key.clone(), app.windows[at].id);
+            }
+        }
+        for bar in self.bars.borrow().iter() {
+            bar.show(&apps);
+            bar.place(desk.screens.get(&bar.output).copied().unwrap_or_default());
+        }
+        *self.apps.borrow_mut() = apps;
+    }
+
+    fn act(&self, act: &Act) {
+        let (key, step) = match act {
+            Act::Press(key) => (key, 0),
+            Act::Scroll(key, step) => (key, *step),
+        };
+        let apps = self.apps.borrow();
+        let Some(app) = apps.iter().find(|app| &app.key == key) else {
+            return;
+        };
+        if app.windows.is_empty() {
+            if let (Act::Press(_), Some(entry)) = (act, &app.entry) {
+                if let Err(error) = run::detach("gtk-launch", &[&entry.id]) {
+                    log::warn(format_args!("{} couldn't start: {error}", entry.id));
+                }
+            }
+            return;
+        }
+        let count = app.windows.len();
+        let last = self.last.borrow().get(key).copied();
+        let at = match app.focused() {
+            Some(at) if step == 0 => (at + 1) % count,
+            Some(at) => (at + count).wrapping_add_signed(step as isize) % count,
+            None => app
+                .windows
+                .iter()
+                .position(|window| Some(window.id) == last)
+                .unwrap_or(0),
+        };
+        let command = format!("[con_id={}] focus", app.windows[at].id);
+        if let Err(error) = self.sway.borrow_mut().run(&command) {
+            log::warn(format_args!("{command}: {error}"));
+        }
+    }
+
+    fn place(self: &Rc<Self>) {
+        for bar in self.bars.take() {
+            bar.close();
+        }
+        let Some(display) = gdk::Display::default() else {
+            return;
+        };
+        let mut bars = Vec::new();
+        for monitor in display.monitors().iter::<gdk::Monitor>().flatten() {
+            let Some(output) = monitor.connector() else {
+                continue;
+            };
+            let weak = Rc::downgrade(self);
+            let heard: Heard = Rc::new(move |act| {
+                if let Some(dock) = weak.upgrade() {
+                    dock.act(&act);
+                }
+            });
+            let show = self.settings.show;
+            bars.push(Bar::new(&self.app, &monitor, output.into(), show, heard));
+        }
+        *self.bars.borrow_mut() = bars;
+        self.refresh();
+    }
+
+    fn watch(self: &Rc<Self>, monitor: &gdk::Monitor) {
+        let weak = Rc::downgrade(self);
+        monitor.connect_connector_notify(move |_| {
+            if let Some(dock) = weak.upgrade() {
+                dock.place();
+            }
+        });
+    }
+}
+
+fn begin(app: &gtk::Application, sway: Sway, settings: Settings) {
+    std::mem::forget(app.hold());
+    let dock = Rc::new(Dock {
+        app: app.clone(),
+        sway: RefCell::new(sway),
+        settings,
+        entries: RefCell::default(),
+        apps: RefCell::default(),
+        last: RefCell::default(),
+        bars: RefCell::default(),
+    });
+    let (kept, quit) = (Rc::clone(&dock), app.clone());
+    let heard = events::follow(&dock.sway.borrow(), move |gone| {
+        if gone {
+            quit.quit();
+        } else {
+            kept.refresh();
+        }
+    });
+    if let Err(error) = heard {
+        log::error(format_args!("Sway's events couldn't be followed: {error}"));
+        app.quit();
+        return;
+    }
+    if let Some(display) = gdk::Display::default() {
+        let monitors = display.monitors();
+        for monitor in monitors.iter::<gdk::Monitor>().flatten() {
+            dock.watch(&monitor);
+        }
+        let kept = Rc::clone(&dock);
+        monitors.connect_items_changed(move |monitors, at, _, added| {
+            for at in at..at + added {
+                if let Some(monitor) = monitors.item(at).and_downcast::<gdk::Monitor>() {
+                    kept.watch(&monitor);
+                }
+            }
+            kept.place();
+        });
+    }
+    dock.place();
+}
+
+fn main() -> glib::ExitCode {
+    log::start("dock");
+    let settings = Settings::load();
+    if settings.show == Show::Off {
+        return glib::ExitCode::SUCCESS;
+    }
+    let sway = match Sway::connect() {
+        Ok(sway) => sway,
+        Err(error) => {
+            log::error(format_args!("Sway can't be reached: {error}"));
+            return glib::ExitCode::FAILURE;
+        }
+    };
+    let app = gtk::Application::builder().application_id(ID).build();
+    look::start(&app, "dock");
+    let waiting = RefCell::new(Some((sway, settings)));
+    app.connect_activate(move |app| {
+        if let Some((sway, settings)) = waiting.take() {
+            begin(app, sway, settings);
+        }
+    });
+    app.run()
+}

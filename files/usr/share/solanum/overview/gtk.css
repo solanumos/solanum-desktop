@@ -1,0 +1,75 @@
+window.overlay {
+  background-color: var(--paper);
+}
+
+.screen {
+  background-color: var(--raise);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.screen.current {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+.screen.aimed,
+button.fresh.aimed {
+  background-color: var(--line);
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+button.window {
+  margin: 0;
+  padding: 2px;
+  border: 1px solid var(--ink);
+  background-color: var(--paper);
+  color: var(--ink);
+  box-shadow: none;
+  transform: none;
+}
+
+button.window:hover {
+  box-shadow: inset 0 0 0 1px var(--ink);
+  background-color: var(--paper);
+  color: var(--ink);
+}
+
+button.window.chosen {
+  background-color: var(--ink);
+  color: var(--paper);
+}
+
+button.window.dim {
+  opacity: 0.3;
+}
+
+button.window.lifted {
+  opacity: 0.5;
+}
+
+button.window image {
+  filter: grayscale(1);
+}
+
+button.window label.detail {
+  color: inherit;
+  font-size: 12px;
+}
+
+button.fresh {
+  margin: 0;
+  border: 1px dashed var(--soft);
+  background-color: transparent;
+  color: var(--soft);
+  box-shadow: none;
+  transform: none;
+}
+
+button.fresh:hover {
+  border-color: var(--ink);
+  background-color: transparent;
+  color: var(--ink);
+}
+
+button.fresh > label {
+  font-size: 32px;
+}

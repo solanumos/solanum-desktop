@@ -1,3 +1,4 @@
 #!/bin/sh
 systemctl --user try-restart solanum-edges.service
+systemctl --user try-restart solanum-dock.service
 exec swaymsg -q reload

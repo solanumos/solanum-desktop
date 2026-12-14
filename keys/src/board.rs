@@ -1,0 +1,85 @@
+use solanum_common::look::gtk;
+use solanum_common::look::gtk::prelude::*;
+
+const UNIT: f32 = 30.0;
+const GAP: i32 = 4;
+const ROWS: [&str; 6] = [
+    "Esc:1.5 F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Print=Prt:1.5",
+    "` 1 2 3 4 5 6 7 8 9 0 - = Backspace=Bksp:2",
+    "Tab:1.5 Q W E R T Y U I O P [ ] \\:1.5",
+    "Caps:1.75 A S D F G H J K L ; ' Enter:2.25",
+    "Shift:2.25 Z X C V B N M , . / Up=↑ Shift:1.75",
+    "Ctrl:1.5 Super:1.5 Alt:1.5 Space:6 Alt:1.5 Left=← Down=↓ Right=→",
+];
+const NAMES: [(&str, &str); 14] = [
+    ("Return", "Enter"),
+    ("Escape", "Esc"),
+    ("BackSpace", "Backspace"),
+    ("Caps_Lock", "Caps"),
+    ("Grave", "`"),
+    ("Minus", "-"),
+    ("Equal", "="),
+    ("Bracketleft", "["),
+    ("Bracketright", "]"),
+    ("Backslash", "\\"),
+    ("Semicolon", ";"),
+    ("Apostrophe", "'"),
+    ("Comma", ","),
+    ("Period", "."),
+];
+
+fn id(part: &str) -> String {
+    if let Some((_, id)) = NAMES.iter().find(|(name, _)| *name == part) {
+        return (*id).to_string();
+    }
+    match part {
+        "Slash" => "/".to_string(),
+        _ if part.chars().count() == 1 => part.to_uppercase(),
+        _ => part.to_string(),
+    }
+}
+
+pub struct Board {
+    pub root: gtk::Box,
+    caps: Vec<(&'static str, gtk::Label)>,
+}
+
+impl Board {
+    pub fn build() -> Board {
+        let root = gtk::Box::new(gtk::Orientation::Vertical, GAP);
+        root.add_css_class("board");
+        root.set_halign(gtk::Align::Center);
+        let mut caps = Vec::new();
+        for keys in ROWS {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
+            for token in keys.split(' ') {
+                let (key, wide) = token.rsplit_once(':').map_or((token, 1.0), |(key, wide)| {
+                    (key, wide.parse().unwrap_or(1.0))
+                });
+                let (id, text) = key
+                    .split_once('=')
+                    .filter(|(id, _)| !id.is_empty())
+                    .unwrap_or((key, key));
+                let cap = gtk::Label::new(Some(text));
+                cap.add_css_class("cap");
+                cap.set_size_request((wide * (UNIT + GAP as f32)) as i32 - GAP, UNIT as i32);
+                row.append(&cap);
+                caps.push((id, cap));
+            }
+            root.append(&row);
+        }
+        Board { root, caps }
+    }
+
+    pub fn show(&self, chord: &str) {
+        let chord = chord.split(" (").next().unwrap_or_default();
+        let lit: Vec<String> = chord.split('+').map(id).collect();
+        for (id, cap) in &self.caps {
+            if lit.iter().any(|each| each == id) {
+                cap.add_css_class("lit");
+            } else {
+                cap.remove_css_class("lit");
+            }
+        }
+    }
+}
