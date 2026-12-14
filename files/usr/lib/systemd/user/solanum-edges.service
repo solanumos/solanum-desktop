@@ -1,0 +1,11 @@
+[Unit]
+Description=Hot corners and snapping by drag at the screen's edges
+PartOf=graphical-session.target
+After=graphical-session.target
+
+[Service]
+ExecStart=/usr/bin/solanum-edges
+Restart=on-failure
+
+[Install]
+WantedBy=solanum-session.target
