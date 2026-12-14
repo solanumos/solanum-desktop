@@ -188,7 +188,8 @@ impl Edges {
                 event.change,
                 WindowChange::Title | WindowChange::Mark | WindowChange::Urgent
             ),
-            _ => true,
+            Event::Workspace(_) => true,
+            _ => false,
         });
         let placed = events.iter().any(|event| match event {
             Event::Window(event) => matches!(
@@ -209,12 +210,15 @@ impl Edges {
             Event::Output(_) | Event::Binding(_) => true,
             _ => false,
         });
-        if !relevant {
+        if !relevant && !placed {
             return Ok(false);
         }
         let tree = self.sway.tree()?;
         if placed {
             self.remember(&tree);
+        }
+        if !relevant {
+            return Ok(false);
         }
         let now = view(&tree, &self.sway.workspaces()?);
         self.pause = BACK;
