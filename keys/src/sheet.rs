@@ -486,13 +486,14 @@ impl Sheet {
                 .set_text(&t("Keys that leave a mode don't change here", &[]));
             return;
         }
+        self.mode(change::MODE);
+        self.listening.set(Some(at));
         if change::modal(&item.binding) {
+            self.leave();
             self.locked
                 .set_text(&t("Keys inside a mode don't change here", &[]));
             return;
         }
-        self.mode(change::MODE);
-        self.listening.set(Some(at));
         self.name
             .set_text(&t("New keys for %s", &[&item.binding.name]));
         self.command.set_text(&t(
