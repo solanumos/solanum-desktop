@@ -14,7 +14,7 @@ use solanum_common::sway::{self, Binding, Event, EventType, Fallible, Sway};
 use solanum_common::words::t;
 
 use crate::board::Board;
-use crate::change::{self, Heard};
+use crate::change::{self, Heard, Kept};
 use crate::groups;
 
 const PAGE: isize = 10;
@@ -488,10 +488,16 @@ impl Sheet {
         }
         self.mode(change::MODE);
         self.listening.set(Some(at));
-        if change::modal(&item.binding) {
+        let kept = change::kept(&item.binding).map(|kept| match kept {
+            Kept::Mode => t("Keys inside a mode don't change here", &[]),
+            Kept::Late(file) => t(
+                "Sway reads %s after your keys file, so this key doesn't change here",
+                &[&file],
+            ),
+        });
+        if let Some(kept) = kept {
             self.leave();
-            self.locked
-                .set_text(&t("Keys inside a mode don't change here", &[]));
+            self.locked.set_text(&kept);
             return;
         }
         self.name

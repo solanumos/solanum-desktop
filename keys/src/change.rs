@@ -1,5 +1,6 @@
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::path::{Path, PathBuf};
 
 use solanum_common::look::gtk::gdk;
 use solanum_common::look::gtk::prelude::*;
@@ -159,6 +160,29 @@ struct Written {
     keys: String,
     flags: String,
     own: bool,
+    late: Option<String>,
+}
+
+pub enum Kept {
+    Mode,
+    Late(String),
+}
+
+fn after(folder: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(folder) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            let conf = Path::new(&name)
+                .extension()
+                .is_some_and(|end| end == "conf");
+            conf && name.as_encoded_bytes() > b"keys.conf".as_slice()
+        })
+        .filter_map(|entry| fs::canonicalize(entry.path()).ok())
+        .collect()
 }
 
 fn written(binding: &Binding) -> Option<Written> {
@@ -172,9 +196,30 @@ fn written(binding: &Binding) -> Option<Written> {
     let log = String::from_utf8_lossy(&output.stderr);
     let chord = base(&binding.chord);
     let release = binding.chord.contains(" (release)");
+    let folder = paths::yours("sway");
+    let mine = fs::canonicalize(folder.join("keys.conf")).ok();
+    let later = if mine.is_some() {
+        Vec::new()
+    } else {
+        after(&folder)
+    };
+    let mut past = false;
+    let mut late = None;
     let mut said = "";
     let mut found = None;
     for line in log.lines() {
+        if let Some((_, path)) = line.split_once("Loading config from ") {
+            let path = Path::new(path);
+            let ours = mine.as_deref() == Some(path);
+            past |= ours;
+            late = None;
+            if !ours && (past || later.iter().any(|each| each == path)) {
+                late = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned());
+            }
+            continue;
+        }
         if let Some((_, text)) = line.split_once("After replacement: ") {
             said = text;
             continue;
@@ -196,6 +241,7 @@ fn written(binding: &Binding) -> Option<Written> {
                 kind: kind.to_string(),
                 keys: keys.to_string(),
                 own: own(said, kind),
+                late: late.clone(),
                 flags,
             });
         }
@@ -203,8 +249,12 @@ fn written(binding: &Binding) -> Option<Written> {
     found
 }
 
-pub fn modal(binding: &Binding) -> bool {
-    written(binding).is_some_and(|written| !written.own)
+pub fn kept(binding: &Binding) -> Option<Kept> {
+    let written = written(binding)?;
+    if !written.own {
+        return Some(Kept::Mode);
+    }
+    written.late.map(Kept::Late)
 }
 
 fn unbind(binding: &Binding) -> (String, String) {
