@@ -9,6 +9,7 @@ use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib, pango};
 use solanum_common::look::{self, Layer};
+use solanum_common::sway::ipc::WorkspaceChange;
 use solanum_common::sway::{self, Binding, Event, EventType, Fallible, Sway};
 use solanum_common::words::t;
 
@@ -256,7 +257,8 @@ impl Sheet {
     }
 
     fn follow(self: &Rc<Self>) {
-        let Ok(events) = self.sway.borrow().events(&[EventType::Mode]) else {
+        let kinds = [EventType::Mode, EventType::Workspace];
+        let Ok(events) = self.sway.borrow().events(&kinds) else {
             return;
         };
         let Ok((reader, mut writer)) = UnixStream::pair() else {
@@ -269,7 +271,11 @@ impl Sheet {
             .name(String::from("keys-mode"))
             .spawn(move || {
                 for event in events {
-                    let left = matches!(&event, Event::Mode(mode) if mode.change != change::MODE);
+                    let left = match &event {
+                        Event::Mode(mode) => mode.change != change::MODE,
+                        Event::Workspace(workspace) => workspace.change == WorkspaceChange::Reload,
+                        _ => false,
+                    };
                     if left && writer.write_all(&[1]).is_err() {
                         return;
                     }
@@ -295,9 +301,15 @@ impl Sheet {
     }
 
     fn ended(&self) {
-        if self.listening.take().is_some() {
-            self.choose(self.chosen.get());
+        if self.listening.get().is_none() {
+            return;
         }
+        let mode = self.sway.borrow_mut().connection().get_binding_state();
+        if mode.is_ok_and(|mode| mode == change::MODE) {
+            return;
+        }
+        self.listening.set(None);
+        self.choose(self.chosen.get());
     }
 
     fn fill(&self) {
