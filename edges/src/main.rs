@@ -243,6 +243,7 @@ impl Edges {
 
     fn dropped(&self, window: &Node, spot: Spot, area: Rect, x: i32, y: i32) -> bool {
         let now = frame(window);
+        let reach = window.current_border_width.max(1);
         window.node_type == NodeType::FloatingCon
             && window.fullscreen_mode.unwrap_or(0) == 0
             && now.contains(x, y)
@@ -250,7 +251,7 @@ impl Edges {
                 (was.x, was.y) != (now.x, now.y)
                     && ((was.width, was.height) == (now.width, now.height)
                         || spot.edges().into_iter().any(|edge| {
-                            spots::past(edge, now, area) > 0
+                            spots::past(edge, now, area) >= reach
                                 && spots::far(edge, now) != spots::far(edge, was)
                         }))
             })
