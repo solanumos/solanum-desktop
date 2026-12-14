@@ -228,6 +228,7 @@ impl Edges {
         }
         let now = view(&tree, &self.sway.workspaces()?);
         self.pause = BACK;
+        self.rest = BACK;
         let back = self.away.take().is_some();
         let changed = now != self.view;
         self.view = now;
