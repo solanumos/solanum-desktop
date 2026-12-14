@@ -241,14 +241,18 @@ impl Edges {
         floating(tree, &mut self.seen);
     }
 
-    fn dropped(&self, window: &Node, x: i32, y: i32) -> bool {
+    fn dropped(&self, window: &Node, spot: Spot, area: Rect, x: i32, y: i32) -> bool {
         let now = frame(window);
         window.node_type == NodeType::FloatingCon
             && window.fullscreen_mode.unwrap_or(0) == 0
             && now.contains(x, y)
             && self.seen.get(&window.id).is_some_and(|was| {
-                (was.width, was.height) == (now.width, now.height)
-                    && (was.x, was.y) != (now.x, now.y)
+                (was.x, was.y) != (now.x, now.y)
+                    && ((was.width, was.height) == (now.width, now.height)
+                        || spot
+                            .edges()
+                            .into_iter()
+                            .any(|edge| spots::past(edge, now, area) > 0))
             })
     }
 
@@ -407,9 +411,10 @@ impl Edges {
             }
             _ => None,
         });
+        let area = screen.area;
         let tree = self.sway.tree()?;
         let window = focused(&tree)
-            .filter(|window| outer && self.dropped(window, x, y))
+            .filter(|window| outer && self.dropped(window, spot, area, x, y))
             .map(|window| window.id);
         let strip = matches!(spot, Spot::Strip(_)) && corner.is_none();
         self.arrive(corner, window.is_some());

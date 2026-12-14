@@ -113,6 +113,22 @@ impl Spot {
             Spot::Corner(corner) => corner.origin(area),
         }
     }
+
+    pub fn edges(self) -> Vec<Edge> {
+        match self {
+            Spot::Strip(edge) => vec![edge],
+            Spot::Corner(corner) => corner.edges().to_vec(),
+        }
+    }
+}
+
+pub fn past(edge: Edge, frame: Rect, area: Rect) -> i32 {
+    match edge {
+        Edge::Top => area.y - frame.y,
+        Edge::Bottom => frame.y + frame.height - area.y - area.height,
+        Edge::Left => area.x - frame.x,
+        Edge::Right => frame.x + frame.width - area.x - area.width,
+    }
 }
 
 fn elsewhere(screen: &Screen, screens: &[Screen], (x, y): (i32, i32)) -> bool {
