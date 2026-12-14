@@ -198,6 +198,7 @@ impl Edges {
                     | WindowChange::Focus
                     | WindowChange::Floating
                     | WindowChange::FullscreenMode
+                    | WindowChange::Move
             ),
             Event::Workspace(event) => {
                 matches!(
