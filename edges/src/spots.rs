@@ -55,6 +55,20 @@ impl Corner {
         (left..left + SQUARE).contains(&x) && (top..top + SQUARE).contains(&y)
     }
 
+    fn edges(self) -> [Edge; 2] {
+        let down = if self.bottom() {
+            Edge::Bottom
+        } else {
+            Edge::Top
+        };
+        let side = if self.right() {
+            Edge::Right
+        } else {
+            Edge::Left
+        };
+        [down, side]
+    }
+
     fn outer(self, screen: &Screen, screens: &[Screen]) -> bool {
         let area = screen.area;
         let (x, past_x) = match self.right() {
@@ -85,21 +99,9 @@ impl Spot {
                 surface.edges(&[edge, Edge::Left, Edge::Right]).size(0, 1)
             }
             Spot::Strip(edge) => surface.edges(&[edge, Edge::Top, Edge::Bottom]).size(1, 0),
-            Spot::Corner(corner) => {
-                let down = if corner.bottom() {
-                    Edge::Bottom
-                } else {
-                    Edge::Top
-                };
-                let side = if corner.right() {
-                    Edge::Right
-                } else {
-                    Edge::Left
-                };
-                surface
-                    .edges(&[down, side])
-                    .size(SQUARE as u32, SQUARE as u32)
-            }
+            Spot::Corner(corner) => surface
+                .edges(&corner.edges())
+                .size(SQUARE as u32, SQUARE as u32),
         }
     }
 
