@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+panel='^(eDP|LVDS|DSI)-'
+outputs="$(swaymsg -t get_outputs)"
+case "${1:-}" in
+  shut)
+    jq -e --arg panel "$panel" 'any(.[]; .active and (.name | test($panel) | not))' <<<"$outputs" >/dev/null || exit 0
+    action=disable
+    ;;
+  open) action=enable ;;
+  *)
+    echo "usage: solanum-lid shut|open" >&2
+    exit 1
+    ;;
+esac
+jq -r --arg panel "$panel" '.[] | select(.name | test($panel)) | .name' <<<"$outputs" | while read -r name; do
+  swaymsg output "$name" "$action" >/dev/null
+done

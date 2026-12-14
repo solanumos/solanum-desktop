@@ -1,0 +1,19 @@
+font={{ display }} {{ display-size }}px
+
+[error]
+background={{ fg_strip }}
+text={{ bg_strip }}
+border={{ bg_strip }}
+border-bottom={{ fg-2_strip }}
+button-background={{ fg_strip }}
+button-text={{ bg_strip }}
+details-background={{ fg_strip }}
+
+[warning]
+background={{ raise_strip }}
+text={{ fg_strip }}
+border={{ line_strip }}
+border-bottom={{ line_strip }}
+button-background={{ dim_strip }}
+button-text={{ fg_strip }}
+details-background={{ raise_strip }}

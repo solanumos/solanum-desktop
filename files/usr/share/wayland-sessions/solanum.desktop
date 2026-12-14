@@ -1,0 +1,7 @@
+[Desktop Entry]
+Name=Solanum
+Comment=Sway, with a way out on the console if it can't start
+Exec=/usr/bin/solanum-session
+Type=Application
+DesktopNames=sway
+Keywords=tiling;wayland;compositor;

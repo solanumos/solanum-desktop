@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+step="${1:-}"
+reach="${2:-workspace}"
+[[ $step =~ ^(next|prev)$ && $reach =~ ^(workspace|screen|all)$ ]] || {
+  echo "usage: solanum-cycle next|prev [workspace|screen|all]" >&2
+  exit 1
+}
+IFS=$'\t' read -r output workspace < <(swaymsg -t get_workspaces | jq -r '.[] | select(.focused) | [.output, .name] | @tsv')
+id="$(swaymsg -t get_tree | jq -r --arg step "$step" --arg reach "$reach" --arg output "$output" --arg workspace "$workspace" '
+  [.nodes[] | select(.name != "__i3") | .name as $screen | .nodes[] | select(.type == "workspace")
+    | select($reach == "all" or ($reach == "screen" and $screen == $output) or .name == $workspace)
+    | .num as $number | recurse(.nodes[], .floating_nodes[]) | select(.pid) | {id, focused, $number}]
+  | sort_by(.number, .id) as $windows
+  | ($windows | map(.focused) | index(true)) as $at
+  | ($windows | length) as $count
+  | if $count == 0 then empty
+    elif $step == "next" then $windows[(($at // -1) + 1) % $count].id
+    else $windows[(($at // 0) - 1) % $count].id end')"
+[[ -z $id ]] || swaymsg "[con_id=$id] focus" >/dev/null

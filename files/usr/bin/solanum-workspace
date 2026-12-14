@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+  echo "usage: solanum-workspace 1-10|move 1-10|next|prev" >&2
+  exit 1
+}
+
+screens="$(swaymsg -t get_outputs | jq -r '[.[] | select(.active)] | sort_by(.rect.x, .rect.y) | .[].name')"
+here="$(swaymsg -t get_workspaces | jq -r '.[] | select(.focused) | .output')"
+own() {
+  echo $(($1 + 10 * ($(grep -nxF -- "$here" <<<"$screens" | cut -d : -f 1) - 1)))
+}
+
+case "${1:-}" in
+  move)
+    [[ ${2:-} =~ ^([1-9]|10)$ ]] || usage
+    swaymsg -q "move container to workspace number $(own "$2")"
+    ;;
+  next | prev)
+    target="$(swaymsg -t get_workspaces | jq -r --arg here "$here" --arg step "$1" '
+      [.[] | select(.output == $here)] as $list
+      | ($list | map(.focused) | index(true)) as $at
+      | $list[if $step == "next" then $at + 1 else $at - 1 end] // empty
+      | select($at + (if $step == "next" then 1 else -1 end) >= 0) | .name')"
+    [[ -z $target ]] || swaymsg -q "workspace \"${target//\"/\\\"}\""
+    ;;
+  [1-9] | 10)
+    commands=""
+    index=0
+    while read -r screen; do
+      [[ $screen == "$here" ]] || commands+="focus output $screen; workspace number $(($1 + 10 * index)); "
+      index=$((index + 1))
+    done <<<"$screens"
+    swaymsg -q "${commands}focus output $here; workspace number $(own "$1")"
+    ;;
+  *) usage ;;
+esac

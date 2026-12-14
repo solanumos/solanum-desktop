@@ -1,0 +1,5 @@
+include /usr/share/solanum/sway.d/*.conf
+include ~/.local/state/solanum/theme/desktop/*.conf
+include /etc/solanum/sway/*.conf
+include ~/.config/solanum/sway/*.conf
+exec dbus-update-activation-environment --systemd --all && systemctl --user restart solanum-session.target

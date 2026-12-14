@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+[[ $# -eq 2 ]] || {
+  echo "usage: config NAME FILE" >&2
+  exit 1
+}
+for folder in "$HOME/.config/solanum/$1" "$HOME/.local/state/solanum/theme/$1" "/usr/share/solanum/theme/$1" "/usr/share/solanum/$1"; do
+  if [[ -f $folder/$2 ]]; then
+    printf '%s\n' "$folder/$2"
+    exit 0
+  fi
+done
+echo "there's no $2 for $1" >&2
+exit 1
