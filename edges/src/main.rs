@@ -246,13 +246,13 @@ impl Edges {
         window.node_type == NodeType::FloatingCon
             && window.fullscreen_mode.unwrap_or(0) == 0
             && now.contains(x, y)
-            && self.seen.get(&window.id).is_some_and(|was| {
+            && self.seen.get(&window.id).is_some_and(|&was| {
                 (was.x, was.y) != (now.x, now.y)
                     && ((was.width, was.height) == (now.width, now.height)
-                        || spot
-                            .edges()
-                            .into_iter()
-                            .any(|edge| spots::past(edge, now, area) > 0))
+                        || spot.edges().into_iter().any(|edge| {
+                            spots::past(edge, now, area) > 0
+                                && spots::far(edge, now) != spots::far(edge, was)
+                        }))
             })
     }
 

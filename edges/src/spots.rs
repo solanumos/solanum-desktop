@@ -131,6 +131,15 @@ pub fn past(edge: Edge, frame: Rect, area: Rect) -> i32 {
     }
 }
 
+pub fn far(edge: Edge, frame: Rect) -> i32 {
+    match edge {
+        Edge::Top => frame.y + frame.height,
+        Edge::Bottom => frame.y,
+        Edge::Left => frame.x + frame.width,
+        Edge::Right => frame.x,
+    }
+}
+
 fn elsewhere(screen: &Screen, screens: &[Screen], (x, y): (i32, i32)) -> bool {
     screens
         .iter()
