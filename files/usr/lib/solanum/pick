@@ -1,4 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-exec fuzzel --dmenu --config "$(/usr/lib/solanum/config desktop fuzzel.ini)" --prompt "${1:-}> " "${@:2}"
+picker=(fuzzel --dmenu --log-level=none --log-no-syslog --config "$(/usr/lib/solanum/config desktop fuzzel.ini)" --prompt "${1:-}> " "${@:2}")
+if [[ -x /usr/lib/solanum/until-locked ]]; then
+  picker=(/usr/lib/solanum/until-locked "${picker[@]}")
+fi
+exec "${picker[@]}" 2>/dev/null
