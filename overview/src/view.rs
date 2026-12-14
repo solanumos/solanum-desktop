@@ -53,6 +53,7 @@ pub struct View {
     detail: gtk::Label,
     boxes: Vec<(i64, gtk::Button)>,
     cells: Vec<(Target, gtk::Widget)>,
+    shelf: Option<(gtk::ScrolledWindow, gtk::Box)>,
 }
 
 fn fit(count: i32, wide: i32, high: i32, ratio: f64) -> (i32, i32) {
@@ -173,6 +174,7 @@ impl View {
             detail: line("", "detail"),
             boxes: Vec::new(),
             cells: Vec::new(),
+            shelf: None,
         };
         let screen = desk
             .spaces
@@ -215,13 +217,21 @@ impl View {
             let shelf = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             shelf.set_halign(gtk::Align::Center);
             shelf.append(&label(&t("Hidden", &[]), "heading"));
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             for win in &desk.hidden {
                 let (name, icon) = names.of(&win.app);
                 let button = window(win, &name, icon, (160, 40));
                 view.hear(&button, win.id, heard);
-                shelf.append(&button);
+                row.append(&button);
             }
+            let scrolled = gtk::ScrolledWindow::builder()
+                .child(&row)
+                .vscrollbar_policy(gtk::PolicyType::Never)
+                .propagate_natural_width(true)
+                .build();
+            shelf.append(&scrolled);
             view.root.append(&shelf);
+            view.shelf = Some((scrolled, row));
         }
         let info = gtk::Box::new(gtk::Orientation::Vertical, 8);
         info.set_margin_bottom(MARGIN / 2);
@@ -312,6 +322,29 @@ impl View {
         }
         self.heading.set_text(heading);
         self.detail.set_text(detail);
+        self.reveal(chosen);
+    }
+
+    fn reveal(&self, chosen: Option<i64>) {
+        let Some((scrolled, row)) = &self.shelf else {
+            return;
+        };
+        let found = self.boxes.iter().find(|(id, _)| Some(*id) == chosen);
+        let Some((_, button)) = found.filter(|(_, button)| button.is_ancestor(row)) else {
+            return;
+        };
+        let Some(bounds) = button.compute_bounds(row) else {
+            return;
+        };
+        let adjustment = scrolled.hadjustment();
+        let left = f64::from(bounds.x());
+        let right = left + f64::from(bounds.width());
+        let (value, page) = (adjustment.value(), adjustment.page_size());
+        if left < value {
+            adjustment.set_value(left);
+        } else if right > value + page {
+            adjustment.set_value(right - page);
+        }
     }
 
     fn picked(&self, x: f64, y: f64) -> Option<gtk::Widget> {
