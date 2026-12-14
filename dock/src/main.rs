@@ -111,6 +111,15 @@ impl Dock {
         *self.bars.borrow_mut() = bars;
         self.refresh();
     }
+
+    fn watch(self: &Rc<Self>, monitor: &gdk::Monitor) {
+        let weak = Rc::downgrade(self);
+        monitor.connect_connector_notify(move |_| {
+            if let Some(dock) = weak.upgrade() {
+                dock.place();
+            }
+        });
+    }
 }
 
 fn begin(app: &gtk::Application, sway: Sway, settings: Settings) {
@@ -138,10 +147,19 @@ fn begin(app: &gtk::Application, sway: Sway, settings: Settings) {
         return;
     }
     if let Some(display) = gdk::Display::default() {
+        let monitors = display.monitors();
+        for monitor in monitors.iter::<gdk::Monitor>().flatten() {
+            dock.watch(&monitor);
+        }
         let kept = Rc::clone(&dock);
-        display
-            .monitors()
-            .connect_items_changed(move |_, _, _, _| kept.place());
+        monitors.connect_items_changed(move |monitors, at, _, added| {
+            for at in at..at + added {
+                if let Some(monitor) = monitors.item(at).and_downcast::<gdk::Monitor>() {
+                    kept.watch(&monitor);
+                }
+            }
+            kept.place();
+        });
     }
     dock.place();
 }
