@@ -130,7 +130,20 @@ fn canon(kind: &str, keys: &str) -> String {
     words.join("+")
 }
 
-fn written(binding: &Binding) -> Option<(String, String)> {
+fn carried(said: &str, kind: &str) -> String {
+    said.split_whitespace()
+        .skip_while(|word| *word != kind)
+        .skip(1)
+        .take_while(|word| word.starts_with("--"))
+        .filter(|word| *word != "--no-warn")
+        .fold(String::new(), |mut flags, word| {
+            flags.push(' ');
+            flags.push_str(word);
+            flags
+        })
+}
+
+fn written(binding: &Binding) -> Option<(String, String, String)> {
     let config = format!("{}/desktop/config", paths::SHARE);
     let output = Limit::secs(10)
         .most(16 << 20)
@@ -140,22 +153,34 @@ fn written(binding: &Binding) -> Option<(String, String)> {
         .ok()?;
     let log = String::from_utf8_lossy(&output.stderr);
     let chord = base(&binding.chord);
-    log.lines()
-        .filter_map(|line| {
-            let (before, after) = line.split_once(" - Bound ")?;
-            let kind = before.rsplit(' ').next()?;
-            let (keys, rest) = after.split_once(" to command `")?;
-            let command = rest.rsplit_once("` for device")?.0;
-            let same = command == binding.command && canon(kind, keys) == chord;
-            (same && matches!(kind, "bindsym" | "bindcode"))
-                .then(|| (kind.to_string(), keys.to_string()))
-        })
-        .last()
+    let mut said = "";
+    let mut found = None;
+    for line in log.lines() {
+        if let Some((_, text)) = line.split_once("After replacement: ") {
+            said = text;
+            continue;
+        }
+        let Some((before, after)) = line.split_once(" - Bound ") else {
+            continue;
+        };
+        let kind = before.rsplit(' ').next().unwrap_or_default();
+        let Some((keys, rest)) = after.split_once(" to command `") else {
+            continue;
+        };
+        let Some((command, _)) = rest.rsplit_once("` for device") else {
+            continue;
+        };
+        let same = command == binding.command && canon(kind, keys) == chord;
+        if same && matches!(kind, "bindsym" | "bindcode") {
+            found = Some((kind.to_string(), keys.to_string(), carried(said, kind)));
+        }
+    }
+    found
 }
 
-fn unbind(binding: &Binding) -> String {
-    if let Some((kind, keys)) = written(binding) {
-        return format!("un{kind}{} {keys}", flags(binding));
+fn unbind(binding: &Binding) -> (String, String) {
+    if let Some((kind, keys, flags)) = written(binding) {
+        return (format!("un{kind}{flags} {keys}"), flags);
     }
     let chord = base(&binding.chord);
     let (held, key) = chord.rsplit_once('+').unwrap_or(("", chord));
@@ -178,7 +203,8 @@ fn unbind(binding: &Binding) -> String {
     } else {
         format!("{held}+{key}")
     };
-    format!("{kind}{} {keys}", flags(binding))
+    let flags = flags(binding);
+    (format!("{kind}{flags} {keys}"), flags)
 }
 
 pub fn save(binding: &Binding, chord: &str) -> io::Result<()> {
@@ -188,12 +214,8 @@ pub fn save(binding: &Binding, chord: &str) -> io::Result<()> {
         .create(true)
         .append(true)
         .open(folder.join("keys.conf"))?;
-    writeln!(file, "{}", unbind(binding))?;
+    let (unbind, flags) = unbind(binding);
+    writeln!(file, "{unbind}")?;
     writeln!(file, "#: {}", binding.name)?;
-    writeln!(
-        file,
-        "bindsym --no-warn{} {chord} {}",
-        flags(binding),
-        binding.command
-    )
+    writeln!(file, "bindsym --no-warn{flags} {chord} {}", binding.command)
 }
