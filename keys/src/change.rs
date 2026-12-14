@@ -1,5 +1,5 @@
-use std::fs::{self, OpenOptions};
-use std::io::{self, Write};
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Seek, SeekFrom, Write};
 
 use solanum_common::look::gtk::gdk;
 use solanum_common::look::gtk::prelude::*;
@@ -207,15 +207,29 @@ fn unbind(binding: &Binding) -> (String, String) {
     (format!("{kind}{flags} {keys}"), flags)
 }
 
+fn ended(file: &mut File) -> io::Result<bool> {
+    if file.metadata()?.len() == 0 {
+        return Ok(true);
+    }
+    let mut last = [0];
+    file.seek(SeekFrom::End(-1))?;
+    file.read_exact(&mut last)?;
+    Ok(last == *b"\n")
+}
+
 pub fn save(binding: &Binding, chord: &str) -> io::Result<()> {
     let folder = paths::yours("sway");
     fs::create_dir_all(&folder)?;
     let mut file = OpenOptions::new()
         .create(true)
+        .read(true)
         .append(true)
         .open(folder.join("keys.conf"))?;
+    let start = if ended(&mut file)? { "" } else { "\n" };
     let (unbind, flags) = unbind(binding);
-    writeln!(file, "{unbind}")?;
-    writeln!(file, "#: {}", binding.name)?;
-    writeln!(file, "bindsym --no-warn{flags} {chord} {}", binding.command)
+    let block = format!(
+        "{start}{unbind}\n#: {}\nbindsym --no-warn{flags} {chord} {}\n",
+        binding.name, binding.command
+    );
+    file.write_all(block.as_bytes())
 }
