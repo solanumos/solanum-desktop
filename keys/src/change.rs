@@ -143,7 +143,25 @@ fn carried(said: &str, kind: &str) -> String {
         })
 }
 
-fn written(binding: &Binding) -> Option<(String, String, String)> {
+fn own(said: &str, kind: &str) -> bool {
+    let mode: Vec<&str> = said
+        .split_whitespace()
+        .take_while(|word| *word != kind)
+        .skip(1)
+        .filter(|word| !word.starts_with("--"))
+        .map(|word| word.trim_matches(['"', '\'']))
+        .collect();
+    mode.is_empty() || mode == ["default"]
+}
+
+struct Written {
+    kind: String,
+    keys: String,
+    flags: String,
+    own: bool,
+}
+
+fn written(binding: &Binding) -> Option<Written> {
     let config = format!("{}/desktop/config", paths::SHARE);
     let output = Limit::secs(10)
         .most(16 << 20)
@@ -153,6 +171,7 @@ fn written(binding: &Binding) -> Option<(String, String, String)> {
         .ok()?;
     let log = String::from_utf8_lossy(&output.stderr);
     let chord = base(&binding.chord);
+    let release = binding.chord.contains(" (release)");
     let mut said = "";
     let mut found = None;
     for line in log.lines() {
@@ -164,23 +183,34 @@ fn written(binding: &Binding) -> Option<(String, String, String)> {
             continue;
         };
         let kind = before.rsplit(' ').next().unwrap_or_default();
-        let Some((keys, rest)) = after.split_once(" to command `") else {
+        let Some((keys, _)) = after.split_once(" to command `") else {
             continue;
         };
-        let Some((command, _)) = rest.rsplit_once("` for device") else {
-            continue;
-        };
-        let same = command == binding.command && canon(kind, keys) == chord;
+        let flags = carried(said, kind);
+        let has = |flag: &str| flags.split_whitespace().any(|each| each == flag);
+        let same = canon(kind, keys) == chord
+            && has("--locked") == binding.locked
+            && has("--release") == release;
         if same && matches!(kind, "bindsym" | "bindcode") {
-            found = Some((kind.to_string(), keys.to_string(), carried(said, kind)));
+            found = Some(Written {
+                kind: kind.to_string(),
+                keys: keys.to_string(),
+                own: own(said, kind),
+                flags,
+            });
         }
     }
     found
 }
 
+pub fn modal(binding: &Binding) -> bool {
+    written(binding).is_some_and(|written| !written.own)
+}
+
 fn unbind(binding: &Binding) -> (String, String) {
-    if let Some((kind, keys, flags)) = written(binding) {
-        return (format!("un{kind}{flags} {keys}"), flags);
+    if let Some(written) = written(binding) {
+        let line = format!("un{}{} {}", written.kind, written.flags, written.keys);
+        return (line, written.flags);
     }
     let chord = base(&binding.chord);
     let (held, key) = chord.rsplit_once('+').unwrap_or(("", chord));
