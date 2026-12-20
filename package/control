@@ -11,5 +11,6 @@ Homepage: https://github.com/solanumos/solanum-desktop
 Description: Sway, set up as Solanum
  The Solanum session for the login screen, Sway's keys and window rules,
  and the programs around them: the dock, the overview of every window,
- the key sheet, snapping, hot corners, window cycling and the lid.
+ the key sheet, snapping, hot corners, window cycling, the lid, and a ring
+ that shows where the pointer is.
  Departure Mono comes with it.

@@ -937,6 +937,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "solanum-pointer"
+version = "0.1.0"
+dependencies = [
+ "solanum-common",
+]
+
+[[package]]
 name = "solanum-snap"
 version = "0.1.0"
 dependencies = [
