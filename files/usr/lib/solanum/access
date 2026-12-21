@@ -1,0 +1,62 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+tell() {
+  notify-send -a Accessibility -- "$1" "$2" || echo "$1. $2" >&2
+}
+
+running() {
+  pgrep -xu "$(id -u)" "$1" >/dev/null
+}
+
+toggle() {
+  local program="$1"
+  if running "$program"; then
+    pkill -xu "$(id -u)" "$program" || true
+  elif command -v "$program" >/dev/null; then
+    setsid -f "$@" >/dev/null 2>&1
+  else
+    tell "$program isn't installed" "The app installer has it."
+    exit 1
+  fi
+}
+
+selected() {
+  local from text
+  for from in --primary ""; do
+    text="$(wl-paste ${from:+"$from"} --no-newline --type text 2>/dev/null)" || continue
+    [[ -z ${text//[[:space:]]/} ]] || {
+      printf '%s' "$text"
+      return
+    }
+  done
+  return 1
+}
+
+speak() {
+  local text
+  if running spd-say; then
+    pkill -xu "$(id -u)" spd-say || true
+    spd-say --cancel >/dev/null 2>&1 || true
+    return
+  fi
+  command -v spd-say >/dev/null || {
+    tell "There's no voice to read with" "It comes with the screen reader, Orca."
+    exit 1
+  }
+  text="$(selected)" || {
+    tell "There's nothing to read" "Select some text first."
+    exit 1
+  }
+  spd-say --wait --pipe-mode <<<"$text" >/dev/null
+}
+
+case "${1:-}" in
+  reader) toggle orca ;;
+  keyboard) toggle wvkbd-mobintl -L 300 ;;
+  speak) speak ;;
+  *)
+    echo "usage: access reader|keyboard|speak" >&2
+    exit 1
+    ;;
+esac

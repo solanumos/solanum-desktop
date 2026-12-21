@@ -4,12 +4,13 @@ Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
 Depends: ${shlibs:Depends}, sway, swaybg, xwayland, jq, fuzzel, kanshi, wdisplays, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, xdg-utils, libgtk-3-bin, dbus-bin, dbus-user-session, brightnessctl, playerctl, libnotify-bin, fonts-jetbrains-mono, bibata-cursor-theme
 Breaks: solanum-bar (<< 0~20261214000000)
 Replaces: solanum-bar (<< 0~20261214000000)
-Recommends: solanum-bar, solanum-launcher, solanum-notifications, solanum-lock, solanum-idle, solanum-screenshot, solanum-clipboard, solanum-terminal, solanum-audio, solanum-auth, solanum-network, fonts-ibm-plex
+Recommends: solanum-bar, solanum-launcher, solanum-notifications, solanum-lock, solanum-idle, solanum-screenshot, solanum-clipboard, solanum-terminal, solanum-audio, solanum-auth, solanum-network, fonts-ibm-plex, procps, wl-clipboard, orca, speech-dispatcher, wvkbd
 Section: x11
 Priority: optional
 Homepage: https://github.com/solanumos/solanum-desktop
 Description: Sway, set up as Solanum
  The Solanum session for the login screen, Sway's keys and window rules,
  and the programs around them: the dock, the overview of every window,
- the key sheet, snapping, hot corners, window cycling and the lid.
+ the key sheet, snapping, hot corners, window cycling, the lid, and a ring
+ that shows where the pointer is.
  Departure Mono comes with it.
