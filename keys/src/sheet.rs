@@ -386,6 +386,7 @@ impl Sheet {
         let place = shown.iter().position(|(each, _)| each == at).unwrap_or(0) + 1;
         self.count.set_text(&t("%d of %d", &[&place, &shown.len()]));
         self.list.select_row(Some(row));
+        row.grab_focus();
         self.reveal(row);
         let binding = &self.items[*at].binding;
         self.name.set_text(&binding.name);

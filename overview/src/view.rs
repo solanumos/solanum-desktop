@@ -106,7 +106,6 @@ pub struct View {
     cells: Vec<(Target, gtk::Widget)>,
     slide: Slide,
     seen: Rc<glib::WeakRef<gtk::Widget>>,
-    shelf: Option<(gtk::ScrolledWindow, gtk::Box)>,
     air: gtk::Fixed,
 }
 
@@ -227,31 +226,39 @@ fn strip(title: &str, icon: Option<&gio::Icon>, wide: i32, sizes: Sizes) -> gtk:
     strip
 }
 
-fn button(win: &Win, name: &str, size: (i32, i32), strip: &gtk::Box) -> gtk::Button {
+pub fn about(win: &Win, desk: &Desk, app: &str) -> String {
+    let place = match desk.space_of(win.id) {
+        Some(space) if desk.several() => t("Workspace %s on %s", &[&space.name, &space.output]),
+        Some(space) => t("Workspace %s", &[&space.name]),
+        None => t("Hidden", &[]),
+    };
+    format!("{app} · {place}")
+}
+
+fn button(win: &Win, about: &str, size: (i32, i32), strip: &gtk::Box) -> gtk::Button {
     let inside = gtk::Overlay::new();
     inside.add_overlay(strip);
     let button = gtk::Button::new();
     button.add_css_class("window");
-    button.set_focusable(false);
     button.set_size_request(size.0, size.1);
     button.set_overflow(gtk::Overflow::Hidden);
     button.set_child(Some(&inside));
     button.update_property(&[
         gtk::accessible::Property::Label(&win.title),
-        gtk::accessible::Property::Description(name),
+        gtk::accessible::Property::Description(about),
     ]);
     button
 }
 
 fn window(
     win: &Win,
-    name: &str,
+    about: &str,
     icon: Option<&gio::Icon>,
     size: (i32, i32),
     sizes: Sizes,
 ) -> gtk::Button {
     let strip = strip(&win.title, icon, size.0, sizes);
-    let button = button(win, name, size, &strip);
+    let button = button(win, about, size, &strip);
     if size.1 >= sizes.text(LOWEST) {
         strip.set_valign(gtk::Align::Start);
     } else {
@@ -295,7 +302,6 @@ impl View {
             cells: Vec::new(),
             slide: Slide::new(&content),
             seen: Rc::default(),
-            shelf: None,
             air: gtk::Fixed::new(),
         };
         inside.append(view.slide.widget());
@@ -379,7 +385,6 @@ impl View {
         names: &mut Names,
         heard: &Heard,
     ) -> Vec<gtk::Box> {
-        let several = desk.several();
         let fresh = (1..).find(|number| {
             desk.spaces
                 .iter()
@@ -388,7 +393,7 @@ impl View {
         let mut cells: Vec<gtk::Box> = desk
             .spaces
             .iter()
-            .map(|space| self.cell(space, size, several, names, heard))
+            .map(|space| self.cell(space, size, desk, names, heard))
             .collect();
         cells.push(self.fresh(Target::Number(fresh.unwrap_or(1)), size, caption, heard));
         cells
@@ -425,7 +430,7 @@ impl View {
             let (name, icon) = names.of(&win.app);
             let strip = strip(&win.title, icon.as_ref(), size.0, sizes);
             strip.set_halign(gtk::Align::Center);
-            let button = button(win, &name, size, &strip);
+            let button = button(win, &about(win, desk, &name), size, &strip);
             button.add_css_class("kept");
             self.hear(&button, win.id, &shelf, heard);
             row.append(&button);
@@ -440,7 +445,6 @@ impl View {
             scrolled.set_size_request(-1, size.1 + BAR);
         }
         shelf.append(&scrolled);
-        self.shelf = Some((scrolled, row));
         Some(shelf)
     }
 
@@ -471,7 +475,7 @@ impl View {
         &mut self,
         space: &Space,
         size: (i32, i32),
-        several: bool,
+        desk: &Desk,
         names: &mut Names,
         heard: &Heard,
     ) -> gtk::Box {
@@ -496,7 +500,8 @@ impl View {
         for (win, area, floats) in spread(space, wide, high) {
             let (app, icon) = names.of(&win.app);
             let size = (area.width, area.height);
-            let button = window(win, &app, icon.as_ref(), size, self.sizes);
+            let about = about(win, desk, &app);
+            let button = window(win, &about, icon.as_ref(), size, self.sizes);
             if floats {
                 button.add_css_class("floats");
             }
@@ -506,7 +511,7 @@ impl View {
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.set_size_request(width, height);
         frame.append(&screen);
-        let caption = if several {
+        let caption = if desk.several() {
             format!("{} · {}", space.name, space.output)
         } else {
             space.name.clone()
@@ -569,31 +574,19 @@ impl View {
         let found = self.boxes.iter().find(|each| Some(each.id) == chosen);
         self.seen.set(found.map(|each| &each.around));
         if let Some(found) = found {
-            self.reveal(found);
-        }
-    }
-
-    fn reveal(&self, found: &Shown) {
-        let around = self.slide.span(&found.around);
-        if let Some((around, own)) = around.zip(self.slide.span(&found.button)) {
-            self.slide.see(around, own);
-        }
-        let shelf = self.shelf.as_ref();
-        let Some((scrolled, row)) = shelf.filter(|(_, row)| found.button.is_ancestor(row)) else {
+            found.button.grab_focus();
+            let around = self.slide.span(&found.around);
+            if let Some((around, own)) = around.zip(self.slide.span(&found.button)) {
+                self.slide.see(around, own);
+            }
             return;
-        };
-        let Some(bounds) = found.button.compute_bounds(row) else {
-            return;
-        };
-        let adjustment = scrolled.hadjustment();
-        let left = f64::from(bounds.x());
-        let right = left + f64::from(bounds.width());
-        let (value, page) = (adjustment.value(), adjustment.page_size());
-        if left < value {
-            adjustment.set_value(left);
-        } else if right > value + page {
-            adjustment.set_value(right - page);
         }
+        if let Some(window) = self.root.root().and_downcast::<gtk::Window>() {
+            GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+        }
+        let said = format!("{heading}. {detail}");
+        self.root
+            .announce(&said, gtk::AccessibleAnnouncementPriority::Medium);
     }
 
     fn picked(&self, x: f64, y: f64) -> Option<gtk::Widget> {

@@ -15,7 +15,7 @@ use solanum_common::words::t;
 
 use desk::{Desk, Win};
 use taken::{Press, Taken, aimed};
-use view::{Act, Heard, Names, Target, View};
+use view::{Act, Heard, Names, Target, View, about};
 
 const ID: &str = "org.solanumos.Overview";
 const DRAG: f64 = 10.0;
@@ -387,22 +387,13 @@ impl Overview {
             None if !filter.is_empty() => t("Nothing matches %s", &[&*filter]),
             None => String::new(),
         };
-        let mut parts = Vec::new();
-        if found.is_none() && !filter.is_empty() {
-            parts.push(t("Press Esc to clear the search", &[]));
-        }
-        if let Some(win) = found {
-            parts.push(self.names.borrow_mut().of(&win.app).0);
-            parts.push(match desk.space_of(win.id) {
-                Some(space) if desk.several() => {
-                    t("Workspace %s on %s", &[&space.name, &space.output])
-                }
-                Some(space) => t("Workspace %s", &[&space.name]),
-                None => t("Hidden", &[]),
-            });
-        }
+        let detail = match found {
+            Some(win) => about(win, &desk, &self.names.borrow_mut().of(&win.app).0),
+            None if !filter.is_empty() => t("Press Esc to clear the search", &[]),
+            None => String::new(),
+        };
         if let Some(view) = self.view.borrow().as_ref() {
-            view.mark(current, &shown, &filter, &heading, &parts.join(" · "));
+            view.mark(current, &shown, &filter, &heading, &detail);
         }
     }
 
