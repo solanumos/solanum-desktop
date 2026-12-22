@@ -28,6 +28,10 @@ list.keys {
   background-color: transparent;
 }
 
+list.keys > label.help {
+  padding: 40px 8px 0;
+}
+
 list.keys row {
   min-height: 20px;
   padding: 4px 8px;

@@ -45,6 +45,7 @@ pub struct Sheet {
     chosen: Cell<Option<usize>>,
     listening: Cell<Option<usize>>,
     list: gtk::ListBox,
+    nothing: gtk::Label,
     scrolled: gtk::ScrolledWindow,
     search: gtk::SearchEntry,
     count: gtk::Label,
@@ -181,6 +182,12 @@ impl Sheet {
         list.set_halign(gtk::Align::Start);
         list.set_size_request(wide, -1);
         list.set_activate_on_single_click(false);
+        let nothing = label("", "help");
+        nothing.set_xalign(0.0);
+        nothing.set_valign(gtk::Align::Start);
+        nothing.set_wrap(true);
+        nothing.set_max_width_chars(NAME);
+        list.set_placeholder(Some(&nothing));
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_key(|at| items[*at].group);
         let (mut rows, mut headers) = (Vec::new(), Vec::new());
@@ -239,6 +246,7 @@ impl Sheet {
             chosen: Cell::new(None),
             listening: Cell::new(None),
             list,
+            nothing,
             scrolled,
             search,
             count,
@@ -374,14 +382,17 @@ impl Sheet {
         let Some((at, row)) = found else {
             self.list.select_row(None::<&gtk::ListBoxRow>);
             let filter = self.filter.borrow();
-            self.name.set_text(&if filter.is_empty() {
+            self.nothing.set_text(&if filter.is_empty() {
                 t("No keys are set", &[])
             } else {
-                t("Nothing matches %s", &[&*filter])
+                t(
+                    "Nothing matches %s. Press Esc to clear the search",
+                    &[&*filter],
+                )
             });
-            self.command.set_text("");
-            self.locked.set_text("");
-            self.count.set_text("");
+            for each in [&self.name, &self.command, &self.locked, &self.count] {
+                each.set_text("");
+            }
             self.board.show("");
             return;
         };
