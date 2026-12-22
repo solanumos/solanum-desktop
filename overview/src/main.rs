@@ -159,10 +159,11 @@ impl Overview {
                 }
                 overview.moving.set(true);
                 gesture.set_state(gtk::EventSequenceState::Claimed);
+                overview.lift(id);
             }
             let target = overview.target(x + dx, y + dy, Some(id));
             if let Some(view) = overview.view.borrow().as_ref() {
-                view.aim(target.as_ref(), Some(id));
+                view.carry(target.as_ref(), x + dx, y + dy);
             }
         });
         let weak = Rc::downgrade(self);
@@ -177,13 +178,25 @@ impl Overview {
                 return;
             }
             if let Some(view) = overview.view.borrow().as_ref() {
-                view.aim(None, None);
+                view.let_go();
             }
             if let Some(target) = overview.target(x + dx, y + dy, Some(id)) {
                 overview.send(id, &target);
             }
         });
         drag
+    }
+
+    fn lift(&self, id: i64) {
+        let desk = self.desk.borrow();
+        let all = order(&desk);
+        let Some(win) = all.into_iter().find(|win| win.id == id) else {
+            return;
+        };
+        let icon = self.names.borrow_mut().of(&win.app).1;
+        if let Some(view) = self.view.borrow().as_ref() {
+            view.lift(id, &win.title, icon.as_ref());
+        }
     }
 
     fn inside(&self, x: f64, y: f64) -> Option<(f64, f64)> {

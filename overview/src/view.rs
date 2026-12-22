@@ -21,6 +21,8 @@ const ICON: i32 = 16;
 const NAMED: i32 = 56;
 const KEPT: (i32, i32) = (160, 40);
 const BAR: i32 = 12;
+const CARRIED: i32 = 200;
+const HAND: f64 = 12.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -56,7 +58,7 @@ impl Names {
 }
 
 pub struct View {
-    pub root: gtk::Box,
+    pub root: gtk::Overlay,
     pub columns: usize,
     search: gtk::SearchEntry,
     heading: gtk::Label,
@@ -64,6 +66,7 @@ pub struct View {
     boxes: Vec<(i64, gtk::Button)>,
     cells: Vec<(Target, gtk::Widget)>,
     shelf: Option<(gtk::ScrolledWindow, gtk::Box)>,
+    air: gtk::Fixed,
 }
 
 fn fit(count: i32, wide: i32, high: i32, ratio: f64) -> (i32, i32) {
@@ -217,7 +220,8 @@ fn window(win: &Win, name: &str, icon: Option<&gio::Icon>, size: (i32, i32)) -> 
 
 impl View {
     pub fn build(desk: &Desk, names: &mut Names, size: (i32, i32), heard: &Heard) -> View {
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let root = gtk::Overlay::new();
+        let whole = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 16);
         inside.add_css_class("overview");
         inside.set_vexpand(true);
@@ -236,6 +240,7 @@ impl View {
             boxes: Vec::new(),
             cells: Vec::new(),
             shelf: None,
+            air: gtk::Fixed::new(),
         };
         let screen = desk
             .spaces
@@ -306,8 +311,11 @@ impl View {
         info.append(&view.heading);
         info.append(&view.detail);
         inside.append(&info);
-        view.root.append(&inside);
-        view.root.append(hints().widget());
+        whole.append(&inside);
+        whole.append(hints().widget());
+        view.air.set_can_target(false);
+        view.root.set_child(Some(&whole));
+        view.root.add_overlay(&view.air);
         view
     }
 
@@ -457,12 +465,36 @@ impl View {
             .map(|(target, _)| target.clone())
     }
 
-    pub fn aim(&self, target: Option<&Target>, lifted: Option<i64>) {
+    pub fn lift(&self, id: i64, title: &str, icon: Option<&gio::Icon>) {
+        let carried = strip(title, icon, CARRIED);
+        carried.add_css_class("carried");
+        carried.set_size_request(CARRIED, -1);
+        self.air.put(&carried, 0.0, 0.0);
+        self.root.add_css_class("carrying");
+        for (each, button) in &self.boxes {
+            set(button, "lifted", *each == id);
+        }
+    }
+
+    pub fn carry(&self, target: Option<&Target>, x: f64, y: f64) {
+        if let Some(carried) = self.air.first_child() {
+            self.air.move_(&carried, x + HAND, y + HAND);
+        }
         for (each, cell) in &self.cells {
             set(cell, "aimed", Some(each) == target);
         }
-        for (id, button) in &self.boxes {
-            set(button, "lifted", Some(*id) == lifted);
+    }
+
+    pub fn let_go(&self) {
+        if let Some(carried) = self.air.first_child() {
+            self.air.remove(&carried);
+        }
+        self.root.remove_css_class("carrying");
+        for (_, button) in &self.boxes {
+            button.remove_css_class("lifted");
+        }
+        for (_, cell) in &self.cells {
+            cell.remove_css_class("aimed");
         }
     }
 }

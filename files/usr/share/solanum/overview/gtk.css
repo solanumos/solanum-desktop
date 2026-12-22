@@ -27,9 +27,8 @@ label.number {
   background-color: var(--raise);
 }
 
-.screen.aimed,
-button.fresh.aimed {
-  background-color: var(--line);
+.screen.aimed {
+  background-color: var(--dim);
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
@@ -76,37 +75,42 @@ button.window.kept:hover {
   background-color: var(--dim);
 }
 
-button.window.chosen {
+overlay:not(.carrying) button.window.chosen {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
-button.window.chosen.floats {
+overlay:not(.carrying) button.window.chosen.floats {
   box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 4px var(--raise);
 }
 
-button.window.chosen:not(.kept) box.strip,
-button.window.chosen.kept {
+overlay:not(.carrying) button.window.chosen:not(.kept) box.strip,
+overlay:not(.carrying) button.window.chosen.kept,
+box.strip.carried {
   background-color: var(--ink);
   color: var(--paper);
   box-shadow: none;
 }
 
-button.window.dim {
+button.window.dim,
+button.window.lifted {
   box-shadow: inset 0 0 0 1px var(--line);
 }
 
-button.window.lifted {
-  box-shadow: 4px 4px 0 0 var(--ink);
-}
-
-button.window.dim box.strip {
+button.window.dim box.strip,
+button.window.lifted:not(.kept) box.strip,
+button.window.lifted.kept {
   background-color: transparent;
   color: var(--soft);
 }
 
-button.window.dim image {
+button.window.dim image,
+button.window.lifted image {
   color: var(--ink);
   opacity: 0.64;
+}
+
+box.strip.carried {
+  box-shadow: 0 0 0 4px var(--paper);
 }
 
 button.fresh {
@@ -122,6 +126,13 @@ button.fresh:hover {
   border-color: var(--ink);
   background-color: transparent;
   color: var(--ink);
+}
+
+button.fresh.aimed {
+  border-color: var(--ink);
+  background-color: var(--dim);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
 }
 
 button.fresh > label {
