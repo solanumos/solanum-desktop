@@ -284,6 +284,9 @@ impl Overview {
             None => String::new(),
         };
         let mut parts = Vec::new();
+        if found.is_none() && !filter.is_empty() {
+            parts.push(t("Press Esc to clear the search", &[]));
+        }
         if let Some(win) = found {
             parts.push(self.names.borrow_mut().of(&win.app).0);
             parts.push(match desk.space_of(win.id) {
