@@ -26,6 +26,7 @@ struct Dock {
     entries: RefCell<Entries>,
     apps: RefCell<Vec<App>>,
     last: RefCell<HashMap<String, i64>>,
+    screens: RefCell<Vec<(gdk::Monitor, glib::GString)>>,
     bars: RefCell<Vec<Rc<Bar>>>,
 }
 
@@ -88,17 +89,23 @@ impl Dock {
     }
 
     fn place(self: &Rc<Self>) {
-        for bar in self.bars.take() {
-            bar.close();
-        }
         let Some(display) = gdk::Display::default() else {
             return;
         };
+        let monitors = display.monitors();
+        let screens: Vec<_> = monitors
+            .iter::<gdk::Monitor>()
+            .flatten()
+            .filter_map(|monitor| monitor.connector().map(|output| (monitor, output)))
+            .collect();
+        if *self.screens.borrow() == screens {
+            return self.refresh();
+        }
+        for bar in self.bars.take() {
+            bar.close();
+        }
         let mut bars = Vec::new();
-        for monitor in display.monitors().iter::<gdk::Monitor>().flatten() {
-            let Some(output) = monitor.connector() else {
-                continue;
-            };
+        for (monitor, output) in &screens {
             let weak = Rc::downgrade(self);
             let heard: Heard = Rc::new(move |act| {
                 if let Some(dock) = weak.upgrade() {
@@ -106,8 +113,10 @@ impl Dock {
                 }
             });
             let show = self.settings.show;
-            bars.push(Bar::new(&self.app, &monitor, output.into(), show, heard));
+            let output = output.to_string();
+            bars.push(Bar::new(&self.app, monitor, output, show, heard));
         }
+        *self.screens.borrow_mut() = screens;
         *self.bars.borrow_mut() = bars;
         self.refresh();
     }
@@ -131,6 +140,7 @@ fn begin(app: &gtk::Application, sway: Sway, settings: Settings) {
         entries: RefCell::default(),
         apps: RefCell::default(),
         last: RefCell::default(),
+        screens: RefCell::default(),
         bars: RefCell::default(),
     });
     let (kept, quit) = (Rc::clone(&dock), app.clone());
