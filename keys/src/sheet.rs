@@ -8,7 +8,7 @@ use std::thread;
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib, pango};
-use solanum_common::look::{self, Layer};
+use solanum_common::look::{self, Hints, Layer};
 use solanum_common::sway::ipc::WorkspaceChange;
 use solanum_common::sway::{self, Binding, Event, EventType, Fallible, Sway};
 use solanum_common::words::t;
@@ -16,8 +16,6 @@ use solanum_common::words::t;
 use crate::board::{Board, spoken};
 use crate::change::{self, Heard, Kept};
 use crate::groups;
-
-const PAGE: isize = 10;
 
 struct Item {
     binding: Binding,
@@ -37,7 +35,8 @@ pub struct Sheet {
     listening: Cell<Option<usize>>,
     list: gtk::ListBox,
     scrolled: gtk::ScrolledWindow,
-    search: gtk::Label,
+    search: gtk::SearchEntry,
+    count: gtk::Label,
     name: gtk::Label,
     command: gtk::Label,
     locked: gtk::Label,
@@ -92,30 +91,17 @@ fn header(group: usize) -> gtk::ListBoxRow {
     row
 }
 
-fn hints() -> gtk::FlowBox {
-    let hints = gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .can_focus(false)
-        .max_children_per_line(8)
-        .column_spacing(16)
-        .halign(gtk::Align::Center)
-        .build();
-    hints.add_css_class("hints");
-    let pairs = [
-        ("Up Down", t("choose", &[])),
-        ("Enter", t("run it", &[])),
-        ("F2", t("change keys", &[])),
-        ("", t("type to filter", &[])),
-        ("Esc", t("close", &[])),
-    ];
-    for (keys, word) in pairs {
-        let pair = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        for key in keys.split_whitespace() {
-            pair.append(&label(key, "key"));
-        }
-        pair.append(&label(&word, "hint"));
-        hints.append(&pair);
-    }
+fn hints() -> Hints {
+    let hints = Hints::new();
+    hints.tell(
+        &[
+            ("Up Down", &t("move", &[])),
+            ("PgUp PgDn", &t("group", &[])),
+            ("Enter", &t("run it", &[])),
+            ("F2", &t("change keys", &[])),
+        ],
+        &[("Esc", &t("close", &[]))],
+    );
     hints
 }
 
@@ -129,8 +115,8 @@ impl Sheet {
                 let text = format!(
                     "{} {} {} {}",
                     binding.chord,
+                    spoken(&binding.chord),
                     binding.name,
-                    binding.command,
                     groups::name(group)
                 );
                 Item {
@@ -145,12 +131,18 @@ impl Sheet {
         look::layer(&window, Layer::Overlay, None);
         let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
         root.add_css_class("sheet");
-        let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, 32);
         top.append(&label(&t("Keys", &[]), "title"));
-        let search = label("", "hint");
-        search.set_hexpand(true);
-        search.set_xalign(1.0);
+        let search = look::search();
+        search.set_can_focus(false);
+        search.set_can_target(false);
+        search.set_valign(gtk::Align::Center);
+        search.set_size_request(look::SIDE, -1);
         top.append(&search);
+        let count = label("", "detail");
+        count.set_hexpand(true);
+        count.set_xalign(1.0);
+        top.append(&count);
         root.append(&top);
         let middle = gtk::Box::new(gtk::Orientation::Horizontal, 32);
         middle.set_vexpand(true);
@@ -177,10 +169,12 @@ impl Sheet {
             .hexpand(true)
             .vexpand(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
+            .overlay_scrolling(false)
             .build();
         middle.append(&scrolled);
         let side = gtk::Box::new(gtk::Orientation::Vertical, 16);
-        side.set_valign(gtk::Align::Center);
+        side.set_valign(gtk::Align::Start);
+        side.set_margin_top(32);
         let board = Board::build();
         side.append(&board.root);
         let name = label("", "title");
@@ -196,8 +190,11 @@ impl Sheet {
         }
         middle.append(&side);
         root.append(&middle);
-        root.append(&hints());
-        window.set_child(Some(&root));
+        root.set_vexpand(true);
+        let whole = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        whole.append(&root);
+        whole.append(hints().widget());
+        window.set_child(Some(&whole));
         let sheet = Rc::new(Sheet {
             window,
             sway: RefCell::new(sway),
@@ -211,6 +208,7 @@ impl Sheet {
             list,
             scrolled,
             search,
+            count,
             name,
             command,
             locked,
@@ -332,11 +330,7 @@ impl Sheet {
             .filter(|at| shown.iter().any(|(each, _)| each == at))
             .or_else(|| shown.first().map(|(at, _)| *at));
         *self.shown.borrow_mut() = shown;
-        if filter.is_empty() {
-            self.search.set_text(&t("Type to filter", &[]));
-        } else {
-            self.search.set_text(&t("Filter: %s", &[&filter]));
-        }
+        self.search.set_text(&self.filter.borrow());
         self.choose(chosen);
     }
 
@@ -354,9 +348,12 @@ impl Sheet {
             });
             self.command.set_text("");
             self.locked.set_text("");
+            self.count.set_text("");
             self.board.show("");
             return;
         };
+        let place = shown.iter().position(|(each, _)| each == at).unwrap_or(0) + 1;
+        self.count.set_text(&t("%d of %d", &[&place, &shown.len()]));
         self.list.select_row(Some(row));
         self.reveal(row);
         let binding = &self.items[*at].binding;
@@ -383,6 +380,27 @@ impl Sheet {
         } else if bottom > value + page {
             adjustment.set_value(bottom - page);
         }
+    }
+
+    fn jump(&self, on: bool) {
+        let next = {
+            let shown = self.shown.borrow();
+            let group = |at: usize| self.items[shown[at].0].group;
+            let now = self
+                .chosen
+                .get()
+                .and_then(|at| shown.iter().position(|(each, _)| *each == at));
+            let Some(now) = now else {
+                return;
+            };
+            let begins = |at: &usize| *at == 0 || group(at - 1) != group(*at);
+            let found = match on {
+                true => (now + 1..shown.len()).find(begins),
+                false => (0..now).rev().find(begins),
+            };
+            shown[found.unwrap_or(now)].0
+        };
+        self.choose(Some(next));
     }
 
     fn step(&self, by: isize) {
@@ -420,8 +438,8 @@ impl Sheet {
         match key {
             gdk::Key::Up => self.step(-1),
             gdk::Key::Down => self.step(1),
-            gdk::Key::Page_Up => self.step(-PAGE),
-            gdk::Key::Page_Down => self.step(PAGE),
+            gdk::Key::Page_Up => self.jump(false),
+            gdk::Key::Page_Down => self.jump(true),
             gdk::Key::Home => self.step(isize::MIN),
             gdk::Key::End => self.step(isize::MAX),
             gdk::Key::Return | gdk::Key::KP_Enter => self.run(),
