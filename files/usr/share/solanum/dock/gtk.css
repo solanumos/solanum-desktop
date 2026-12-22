@@ -9,7 +9,7 @@ window.dock box.apps {
 
 window.dock button.app {
   margin: 0;
-  padding: 6px 6px 8px;
+  padding: 4px 4px 8px;
   border: none;
   background-color: transparent;
   color: var(--ink);
@@ -18,7 +18,7 @@ window.dock button.app {
 }
 
 window.dock button.app:hover {
-  box-shadow: inset 0 0 0 1px var(--soft);
+  background-color: var(--dim);
 }
 
 window.dock button.app.focused {
@@ -30,7 +30,7 @@ window.dock button.app image {
 }
 
 window.dock label.letter {
-  font-size: 22px;
+  font-size: 16.5pt;
   min-width: 32px;
   min-height: 32px;
 }
@@ -40,9 +40,8 @@ window.dock box.marks {
 }
 
 window.dock box.marks > box.dot {
-  min-width: 6px;
-  min-height: 2px;
-  margin-top: 2px;
+  min-width: 4px;
+  min-height: 4px;
   background-color: var(--ink);
 }
 
