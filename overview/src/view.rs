@@ -15,6 +15,9 @@ const INFO: i32 = 152;
 const HIDDEN: i32 = 72;
 const SPACE: i32 = 8;
 const LEAST: i32 = 28;
+const LOWEST: i32 = 36;
+const ICON: i32 = 16;
+const NAMED: i32 = 56;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -152,30 +155,60 @@ fn hints() -> Hints {
     hints
 }
 
-fn window(win: &Win, name: &str, icon: Option<gio::Icon>, size: (i32, i32)) -> gtk::Button {
-    let (wide, high) = size;
+fn strip(title: &str, icon: Option<&gio::Icon>, wide: i32) -> gtk::Box {
+    let strip = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    strip.add_css_class("strip");
+    let picture = icon.map(|icon| {
+        let image = gtk::Image::from_gicon(icon);
+        image.set_pixel_size(ICON);
+        image
+    });
+    let taken = picture.as_ref().map_or(0, |_| ICON + 8);
+    let named = wide >= NAMED + taken;
+    if let Some(picture) = picture {
+        picture.set_hexpand(!named);
+        strip.append(&picture);
+    } else if !named {
+        let first: String = title.chars().take(1).flat_map(char::to_uppercase).collect();
+        let first = gtk::Label::new(Some(&first));
+        first.set_hexpand(true);
+        strip.append(&first);
+    }
+    if named {
+        let name = gtk::Label::new(Some(title));
+        name.set_ellipsize(pango::EllipsizeMode::End);
+        strip.append(&name);
+    } else {
+        strip.add_css_class("narrow");
+    }
+    strip
+}
+
+fn button(win: &Win, name: &str, size: (i32, i32), strip: &gtk::Box) -> gtk::Button {
+    let inside = gtk::Overlay::new();
+    inside.add_overlay(strip);
     let button = gtk::Button::new();
     button.add_css_class("window");
     button.set_focusable(false);
-    button.set_size_request(wide, high);
+    button.set_size_request(size.0, size.1);
     button.set_overflow(gtk::Overflow::Hidden);
-    let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    inside.set_valign(gtk::Align::Center);
-    let titled = wide >= 72 && high >= 24;
-    let room = if titled { 64 } else { 36 };
-    if let Some(icon) = icon.filter(|_| wide >= 36 && high >= room) {
-        let image = gtk::Image::from_gicon(&icon);
-        image.set_pixel_size(24);
-        inside.append(&image);
-    }
-    if titled {
-        inside.append(&line(&win.title, "detail"));
-    }
     button.set_child(Some(&inside));
     button.update_property(&[
         gtk::accessible::Property::Label(&win.title),
         gtk::accessible::Property::Description(name),
     ]);
+    button
+}
+
+fn window(win: &Win, name: &str, icon: Option<&gio::Icon>, size: (i32, i32)) -> gtk::Button {
+    let strip = strip(&win.title, icon, size.0);
+    let button = button(win, name, size, &strip);
+    if size.1 >= LOWEST {
+        strip.set_valign(gtk::Align::Start);
+    } else {
+        strip.set_valign(gtk::Align::Center);
+        button.add_css_class("low");
+    }
     button
 }
 
@@ -245,7 +278,7 @@ impl View {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, SPACE);
             for win in &desk.hidden {
                 let (name, icon) = names.of(&win.app);
-                let button = window(win, &name, icon, (160, 40));
+                let button = window(win, &name, icon.as_ref(), (160, 40));
                 view.hear(&button, win.id, heard);
                 row.append(&button);
             }
@@ -300,7 +333,7 @@ impl View {
         screen.update_property(&[gtk::accessible::Property::Label(&name)]);
         for (win, area, floats) in spread(space, wide, high) {
             let (app, icon) = names.of(&win.app);
-            let button = window(win, &app, icon, (area.width, area.height));
+            let button = window(win, &app, icon.as_ref(), (area.width, area.height));
             if floats {
                 button.add_css_class("floats");
             }
