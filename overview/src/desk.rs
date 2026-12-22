@@ -1,3 +1,5 @@
+use std::collections::HashMap;
+
 use solanum_common::sway::ipc::{self, NodeLayout};
 use solanum_common::sway::{Fallible, Node, NodeType, Sway};
 
@@ -66,10 +68,11 @@ pub struct Space {
     pub windows: Vec<Win>,
 }
 
-#[derive(Default)]
+#[derive(Default, PartialEq)]
 pub struct Desk {
     pub spaces: Vec<Space>,
     pub hidden: Vec<Win>,
+    pub screens: HashMap<String, Area>,
     pub output: Option<String>,
     pub focused: Option<i64>,
 }
@@ -79,6 +82,20 @@ impl Desk {
         self.spaces
             .iter()
             .find(|space| space.windows.iter().any(|win| win.id == id))
+    }
+
+    pub fn has(&self, id: i64) -> bool {
+        self.space_of(id).is_some() || self.hidden.iter().any(|win| win.id == id)
+    }
+
+    pub fn screen(&self, output: Option<&str>) -> Area {
+        let screen = output.and_then(|output| self.screens.get(output)).copied();
+        let empty = |screen: &Area| screen.width < 1 || screen.height < 1;
+        screen.filter(|screen| !empty(screen)).unwrap_or(Area {
+            width: 1280,
+            height: 720,
+            ..Area::default()
+        })
     }
 
     pub fn several(&self) -> bool {
@@ -108,6 +125,14 @@ fn views<'a>(node: &'a Node, found: &mut Vec<&'a Node>) {
     for child in children(node) {
         views(child, found);
     }
+}
+
+fn focused(node: &Node) -> Option<i64> {
+    if node.pid.is_some() {
+        return Some(node.id);
+    }
+    let first = node.focus.first()?;
+    focused(children(node).find(|child| child.id == *first)?)
 }
 
 fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
@@ -196,6 +221,10 @@ fn laid(node: Option<&Node>, tiles: Option<&Tile>) -> Vec<Win> {
 pub fn read(sway: &mut Sway) -> Fallible<Desk> {
     let tree = sway.tree()?;
     let outputs = sway.outputs()?;
+    let screens: HashMap<String, Area> = outputs
+        .iter()
+        .map(|output| (output.name.clone(), area(&output.rect)))
+        .collect();
     let mut spaces: Vec<Space> = sway
         .workspaces()?
         .into_iter()
@@ -205,11 +234,7 @@ pub fn read(sway: &mut Sway) -> Fallible<Desk> {
             Space {
                 windows: laid(node, tiles.as_ref()),
                 tiles,
-                screen: outputs
-                    .iter()
-                    .find(|output| output.name == workspace.output)
-                    .map(|output| area(&output.rect))
-                    .unwrap_or_default(),
+                screen: screens.get(&workspace.output).copied().unwrap_or_default(),
                 number: (workspace.num >= 0).then_some(workspace.num),
                 name: workspace.name,
                 output: workspace.output,
@@ -224,15 +249,14 @@ pub fn read(sway: &mut Sway) -> Fallible<Desk> {
             &other.name,
         ))
     });
-    let mut all = Vec::new();
-    views(&tree, &mut all);
     Ok(Desk {
         spaces,
         hidden: inside(named(&tree, "__i3_scratch")),
+        screens,
         output: outputs
             .iter()
             .find(|output| output.focused)
             .map(|output| output.name.clone()),
-        focused: all.iter().find(|node| node.focused).map(|node| node.id),
+        focused: focused(&tree),
     })
 }

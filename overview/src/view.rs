@@ -272,12 +272,13 @@ fn window(
 impl View {
     pub fn build(
         window: &gtk::ApplicationWindow,
-        size: (i32, i32),
+        output: Option<&str>,
         desk: &Desk,
         names: &mut Names,
         heard: &Heard,
     ) -> View {
-        let sizes = Sizes::on(size.1);
+        let screen = desk.screen(output);
+        let sizes = Sizes::on(screen.height);
         let whole = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let inside = gtk::Box::new(gtk::Orientation::Vertical, PART);
         inside.add_css_class("overview");
@@ -315,14 +316,9 @@ impl View {
         view.root.set_child(Some(&whole));
         view.root.add_overlay(&view.air);
         window.set_child(Some(&view.root));
-        let screen = desk
-            .spaces
-            .iter()
-            .find(|space| Some(&space.output) == desk.output.as_ref())
-            .map_or(Area::default(), |space| space.screen);
         let ratio = ratio(screen);
-        let room = size.0 - 2 * sizes.margin;
-        let mut taken = tall(&whole, size.0) + sizes.air;
+        let room = screen.width - 2 * sizes.margin;
+        let mut taken = tall(&whole, screen.width) + sizes.air;
         let shelf = view.shelve(desk, names, room, heard);
         if let Some(shelf) = &shelf {
             content.append(shelf);
@@ -330,7 +326,7 @@ impl View {
         }
         let caption = SPACE + NUMBER.max(tall(&view.heading, -1));
         let count = desk.spaces.len() as i32 + 1;
-        let room = (room, size.1 - taken);
+        let room = (room, screen.height - taken);
         let (columns, width) = fit(count, room, sizes.gap, caption, ratio);
         let height = (f64::from(width) / ratio).round() as i32;
         view.columns = columns as usize;

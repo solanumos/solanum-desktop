@@ -4,6 +4,7 @@ mod view;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use desktop_shared::events;
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib, graphene};
@@ -41,7 +42,7 @@ fn order(desk: &Desk) -> Vec<&Win> {
 
 struct Overview {
     window: gtk::ApplicationWindow,
-    size: (i32, i32),
+    output: Option<String>,
     sway: RefCell<Sway>,
     names: RefCell<Names>,
     desk: RefCell<Desk>,
@@ -50,29 +51,28 @@ struct Overview {
     chosen: Cell<Option<i64>>,
     lifted: Cell<Option<(i64, f64, f64)>>,
     moving: Cell<bool>,
+    late: Cell<bool>,
+    gone: Cell<bool>,
 }
 
 impl Overview {
     fn open(app: &gtk::Application) -> Fallible<Rc<Overview>> {
         let mut sway = Sway::connect()?;
         let desk = desk::read(&mut sway)?;
+        let output = desk.output.clone();
         let monitor = gdk::Display::default().and_then(|display| {
             display
                 .monitors()
                 .iter::<gdk::Monitor>()
                 .flatten()
-                .find(|monitor| monitor.connector().as_deref() == desk.output.as_deref())
-        });
-        let size = monitor.as_ref().map_or((1280, 720), |monitor| {
-            let area = monitor.geometry();
-            (area.width(), area.height())
+                .find(|monitor| monitor.connector().as_deref() == output.as_deref())
         });
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Overview", &[])));
         look::layer(&window, Layer::Overlay, monitor.as_ref());
         let overview = Rc::new(Overview {
             window,
-            size,
+            output,
             sway: RefCell::new(sway),
             names: RefCell::default(),
             chosen: Cell::new(desk.focused),
@@ -81,11 +81,39 @@ impl Overview {
             filter: RefCell::default(),
             lifted: Cell::default(),
             moving: Cell::new(false),
+            late: Cell::new(false),
+            gone: Cell::new(false),
         });
         overview.listen();
         overview.build();
         overview.window.present();
+        overview.follow();
         Ok(overview)
+    }
+
+    fn follow(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let wanted = events::more_than_a_title;
+        let heard =
+            events::follow(
+                &self.sway.borrow(),
+                &events::DESK,
+                wanted,
+                move |gone| match weak.upgrade() {
+                    Some(overview) if gone => overview.close(),
+                    Some(overview) => overview.refresh(),
+                    None => {}
+                },
+            );
+        if let Err(error) = heard {
+            log::warn(format_args!("Sway's windows couldn't be followed: {error}"));
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(overview) = weak.upgrade() {
+                overview.refresh();
+            }
+        });
     }
 
     fn listen(self: &Rc<Self>) {
@@ -173,17 +201,17 @@ impl Overview {
             let Some(overview) = weak.upgrade() else {
                 return;
             };
-            let Some((id, x, y)) = overview.lifted.take() else {
-                return;
-            };
-            if !overview.moving.replace(false) {
-                return;
+            let lifted = overview.lifted.take();
+            if let (Some((id, x, y)), true) = (lifted, overview.moving.replace(false)) {
+                if let Some(view) = overview.view.borrow().as_ref() {
+                    view.let_go();
+                }
+                if let Some(target) = overview.target(x + dx, y + dy, Some(id)) {
+                    overview.send(id, &target);
+                }
             }
-            if let Some(view) = overview.view.borrow().as_ref() {
-                view.let_go();
-            }
-            if let Some(target) = overview.target(x + dx, y + dy, Some(id)) {
-                overview.send(id, &target);
+            if overview.late.take() {
+                overview.refresh();
             }
         });
         drag
@@ -236,7 +264,7 @@ impl Overview {
         });
         let view = View::build(
             &self.window,
-            self.size,
+            self.output.as_deref(),
             &self.desk.borrow(),
             &mut self.names.borrow_mut(),
             &heard,
@@ -246,10 +274,38 @@ impl Overview {
     }
 
     fn refresh(self: &Rc<Self>) {
-        match desk::read(&mut self.sway.borrow_mut()) {
-            Ok(desk) => *self.desk.borrow_mut() = desk,
-            Err(error) => log::warn(format_args!("Sway's windows couldn't be read: {error}")),
+        if self.gone.get() {
+            return;
         }
+        if self.lifted.get().is_some() {
+            self.late.set(true);
+            return;
+        }
+        let desk = match desk::read(&mut self.sway.borrow_mut()) {
+            Ok(desk) => desk,
+            Err(error) => {
+                log::warn(format_args!("Sway's windows couldn't be read: {error}"));
+                return;
+            }
+        };
+        if *self.desk.borrow() == desk {
+            return;
+        }
+        let here = self.output.as_ref();
+        if here.is_some_and(|here| !desk.screens.contains_key(here)) {
+            return;
+        }
+        let was = self.shown();
+        let marked = self.current(&was);
+        let opened = desk.focused.filter(|id| !self.desk.borrow().has(*id));
+        *self.desk.borrow_mut() = desk;
+        let now = self.shown();
+        let next = marked.filter(|id| !now.contains(id)).and_then(|marked| {
+            let at = was.iter().position(|id| *id == marked)?;
+            let near = was[at..].iter().chain(was[..at].iter().rev());
+            near.copied().find(|id| now.contains(id))
+        });
+        self.chosen.set(opened.or(next).or(self.chosen.get()));
         self.build();
     }
 
@@ -452,9 +508,11 @@ impl Overview {
         ));
         self.chosen.set(Some(id));
         self.refresh();
+        self.mark();
     }
 
     fn close(&self) {
+        self.gone.set(true);
         self.window.destroy();
     }
 }
