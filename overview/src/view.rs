@@ -116,8 +116,8 @@ fn spread(space: &Space, wide: i32, high: i32) -> Vec<(&Win, Area, bool)> {
     let room = Area {
         x: SPACE,
         y: SPACE,
-        width: wide - 2 * SPACE,
-        height: high - 2 * SPACE,
+        width: (wide - 2 * SPACE).max(0),
+        height: (high - 2 * SPACE).max(0),
     };
     let tiled = match &space.tiles {
         Some(tiles) => tiles.lay(room, SPACE),
