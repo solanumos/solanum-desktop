@@ -7,5 +7,6 @@ publish.workspace = true
 
 [dependencies]
 desktop-renderer.workspace = true
+desktop-shared.workspace = true
 libc = "0.2.169"
 solanum-common = { workspace = true, features = ["gtk"] }

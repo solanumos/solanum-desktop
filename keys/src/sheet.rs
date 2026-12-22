@@ -5,6 +5,7 @@ use std::os::unix::net::UnixStream;
 use std::rc::Rc;
 use std::thread;
 
+use desktop_shared::scale;
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib, pango};
@@ -102,15 +103,6 @@ fn header(group: usize) -> gtk::ListBoxRow {
         .build();
     row.add_css_class("group");
     row
-}
-
-fn scale() -> f64 {
-    let dpi = gtk::Settings::default().map_or(0, |settings| settings.gtk_xft_dpi());
-    if dpi > 0 {
-        f64::from(dpi) / (96.0 * 1024.0)
-    } else {
-        1.0
-    }
 }
 
 fn width(sway: &mut Sway) -> i32 {

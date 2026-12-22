@@ -3,7 +3,12 @@ window.overlay {
 }
 
 .overview {
-  margin: 48px 48px 16px;
+  margin: 48px 0 16px;
+}
+
+.overview box.cells,
+.overview box.info {
+  margin: 0 48px;
 }
 
 .overview box.shelf {
@@ -16,6 +21,23 @@ window.overlay {
 
 window.overlay box.hints {
   padding: 8px 48px;
+}
+
+.tight .overview {
+  margin: 16px 0 8px;
+}
+
+.tight .overview box.cells,
+.tight .overview box.info {
+  margin: 0 24px;
+}
+
+.tight .overview box.shelf {
+  margin: 0 0 8px;
+}
+
+window.overlay .tight box.hints {
+  padding: 8px 24px;
 }
 
 label.number {

@@ -111,14 +111,16 @@ impl Overview {
         let flags =
             gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE;
         let scroll = gtk::EventControllerScroll::new(flags);
+        scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        scroll.connect_scroll(move |_, _, dy| {
-            if let Some(overview) = weak.upgrade() {
+        scroll.connect_scroll(move |_, _, dy| match weak.upgrade() {
+            Some(overview) if !overview.scrolls() => {
                 if dy != 0.0 {
                     overview.step(if dy > 0.0 { 1 } else { -1 });
                 }
+                glib::Propagation::Stop
             }
-            glib::Propagation::Stop
+            _ => glib::Propagation::Proceed,
         });
         self.window.add_controller(scroll);
         self.window.add_controller(self.drag());
@@ -207,6 +209,10 @@ impl Overview {
         Some((f64::from(point.x()), f64::from(point.y())))
     }
 
+    fn scrolls(&self) -> bool {
+        self.view.borrow().as_ref().is_some_and(View::scrolls)
+    }
+
     fn target(&self, x: f64, y: f64, lifted: Option<i64>) -> Option<Target> {
         let (x, y) = self.inside(x, y)?;
         let target = self.view.borrow().as_ref()?.target_at(x, y)?;
@@ -229,12 +235,12 @@ impl Overview {
             }
         });
         let view = View::build(
+            &self.window,
+            self.size,
             &self.desk.borrow(),
             &mut self.names.borrow_mut(),
-            self.size,
             &heard,
         );
-        self.window.set_child(Some(&view.root));
         *self.view.borrow_mut() = Some(view);
         self.mark();
     }
