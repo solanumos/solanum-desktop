@@ -57,7 +57,7 @@ impl Board {
     pub fn build() -> Board {
         let root = gtk::Box::new(gtk::Orientation::Vertical, GAP);
         root.add_css_class("board");
-        root.set_halign(gtk::Align::Center);
+        root.set_halign(gtk::Align::Start);
         let mut caps = Vec::new();
         for keys in ROWS {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, GAP);

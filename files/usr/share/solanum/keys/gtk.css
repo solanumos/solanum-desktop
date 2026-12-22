@@ -6,15 +6,25 @@ window.overlay {
   margin: 48px 48px 0;
 }
 
-.sheet > box > label.title {
-  margin-left: 8px;
+.sheet box.top {
+  margin-right: 12px;
+  padding: 0 8px;
 }
 
 window.overlay box.hints {
   padding: 8px 56px;
 }
 
+.sheet scrollbar {
+  padding: 0 0 0 8px;
+}
+
+.sheet undershoot.bottom {
+  box-shadow: none;
+}
+
 list.keys {
+  padding-bottom: 16px;
   background-color: transparent;
 }
 

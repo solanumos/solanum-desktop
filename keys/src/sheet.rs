@@ -17,6 +17,17 @@ use crate::board::{Board, spoken};
 use crate::change::{self, Heard, Kept};
 use crate::groups;
 
+const MARGIN: i32 = 48;
+const LIST: i32 = 560;
+const BAR: i32 = 12;
+const BOARD: i32 = 536;
+const GAP: i32 = 32;
+const TOP: i32 = 84;
+const NAME: i32 = 32;
+const TITLE: i32 = 38;
+const TEXT: i32 = 63;
+const AHEAD: f64 = 36.0;
+
 struct Item {
     binding: Binding,
     group: usize,
@@ -67,6 +78,7 @@ fn row(item: &Item) -> gtk::ListBoxRow {
     let name = gtk::Label::new(Some(&item.binding.name));
     name.set_xalign(0.0);
     name.set_hexpand(true);
+    name.set_max_width_chars(NAME);
     name.set_ellipsize(pango::EllipsizeMode::End);
     line.append(&name);
     line.append(&keys(&spoken(&item.binding.chord)));
@@ -91,6 +103,21 @@ fn header(group: usize) -> gtk::ListBoxRow {
     row
 }
 
+fn scale() -> f64 {
+    let dpi = gtk::Settings::default().map_or(0, |settings| settings.gtk_xft_dpi());
+    if dpi > 0 {
+        f64::from(dpi) / (96.0 * 1024.0)
+    } else {
+        1.0
+    }
+}
+
+fn width(sway: &mut Sway) -> i32 {
+    let outputs = sway.outputs().unwrap_or_default();
+    let output = outputs.iter().find(|output| output.focused);
+    output.map_or(0, |output| output.rect.width)
+}
+
 fn hints() -> Hints {
     let hints = Hints::new();
     hints.tell(
@@ -107,7 +134,7 @@ fn hints() -> Hints {
 
 impl Sheet {
     pub fn open(app: &gtk::Application) -> Fallible<Rc<Sheet>> {
-        let sway = Sway::connect()?;
+        let mut sway = Sway::connect()?;
         let items: Vec<Item> = sway::bindings()
             .into_iter()
             .map(|binding| {
@@ -129,9 +156,13 @@ impl Sheet {
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Keys", &[])));
         look::layer(&window, Layer::Overlay, None);
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         root.add_css_class("sheet");
-        let top = gtk::Box::new(gtk::Orientation::Horizontal, 32);
+        root.set_vexpand(true);
+        let left = gtk::Box::new(gtk::Orientation::Vertical, 16);
+        left.set_hexpand(false);
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
+        top.add_css_class("top");
         top.append(&label(&t("Keys", &[]), "title"));
         let search = look::search();
         search.set_can_focus(false);
@@ -143,11 +174,12 @@ impl Sheet {
         count.set_hexpand(true);
         count.set_xalign(1.0);
         top.append(&count);
-        root.append(&top);
-        let middle = gtk::Box::new(gtk::Orientation::Horizontal, 32);
-        middle.set_vexpand(true);
+        left.append(&top);
+        let wide = (f64::from(LIST) * scale()) as i32;
         let list = gtk::ListBox::new();
         list.add_css_class("keys");
+        list.set_halign(gtk::Align::Start);
+        list.set_size_request(wide, -1);
         list.set_activate_on_single_click(false);
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_key(|at| items[*at].group);
@@ -165,16 +197,20 @@ impl Sheet {
         }
         let scrolled = gtk::ScrolledWindow::builder()
             .child(&list)
-            .hexpand(true)
             .vexpand(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .overlay_scrolling(false)
             .build();
-        middle.append(&scrolled);
+        scrolled.set_size_request(wide + BAR, -1);
+        left.append(&scrolled);
+        root.append(&left);
         let side = gtk::Box::new(gtk::Orientation::Vertical, 16);
         side.set_valign(gtk::Align::Start);
-        side.set_margin_top(32);
+        side.set_margin_top(TOP);
+        let free = width(&mut sway) - MARGIN - wide - BAR;
         let board = Board::build();
+        board.root.set_visible(free >= BOARD + 2 * GAP);
+        side.set_margin_start(GAP.max((free - BOARD) / 2));
         side.append(&board.root);
         let name = label("", "title");
         name.set_wrap(true);
@@ -182,14 +218,12 @@ impl Sheet {
         command.set_wrap(true);
         command.set_wrap_mode(pango::WrapMode::WordChar);
         let locked = label("", "hint");
-        for each in [&name, &command, &locked] {
+        for (each, most) in [(&name, TITLE), (&command, TEXT), (&locked, TEXT)] {
             each.set_xalign(0.0);
-            each.set_max_width_chars(48);
+            each.set_max_width_chars(most);
             side.append(each);
         }
-        middle.append(&side);
-        root.append(&middle);
-        root.set_vexpand(true);
+        root.append(&side);
         let whole = gtk::Box::new(gtk::Orientation::Vertical, 0);
         whole.append(&root);
         whole.append(hints().widget());
@@ -371,8 +405,8 @@ impl Sheet {
             return;
         };
         let adjustment = self.scrolled.vadjustment();
-        let top = f64::from(bounds.y());
-        let bottom = top + f64::from(bounds.height());
+        let top = f64::from(bounds.y()) - AHEAD;
+        let bottom = f64::from(bounds.y() + bounds.height()) + AHEAD;
         let (value, page) = (adjustment.value(), adjustment.page_size());
         if top < value {
             adjustment.set_value(top);
