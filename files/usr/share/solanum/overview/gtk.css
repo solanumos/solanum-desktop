@@ -17,11 +17,6 @@ label.number {
 
 .screen {
   background-color: var(--raise);
-  box-shadow: inset 0 0 0 1px var(--line);
-}
-
-.screen.current {
-  box-shadow: inset 0 0 0 2px var(--ink);
 }
 
 .screen.aimed,
@@ -44,6 +39,10 @@ button.window:hover {
   box-shadow: inset 0 0 0 1px var(--ink);
   background-color: var(--paper);
   color: var(--ink);
+}
+
+button.window.floats {
+  box-shadow: 0 0 0 4px var(--raise);
 }
 
 button.window.chosen {

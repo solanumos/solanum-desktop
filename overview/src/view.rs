@@ -13,6 +13,8 @@ const CAPTION: i32 = 40;
 const MARGIN: i32 = 48;
 const INFO: i32 = 152;
 const HIDDEN: i32 = 72;
+const SPACE: i32 = 8;
+const LEAST: i32 = 28;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -80,19 +82,49 @@ fn ratio(screen: Area) -> f64 {
     }
 }
 
-fn place(area: Area, screen: Area, wide: i32, high: i32) -> (i32, i32, i32, i32) {
-    let edge = |at: i32, whole: i32, room: i32| {
-        let scaled = f64::from(at) * f64::from(room) / f64::from(whole.max(1));
-        (scaled.round() as i32).clamp(0, room)
-    };
+fn within(area: Area, screen: Area, room: Area) -> Area {
     let side = |from: i32, long: i32, whole: i32, room: i32| {
-        let start = edge(from, whole, room).min(room - 6).max(0);
-        let end = edge(from + long, whole, room).max(start + 6).min(room);
+        let scaled = |at: i32| {
+            let at = f64::from(at) * f64::from(room) / f64::from(whole.max(1));
+            (at.round() as i32).clamp(0, room)
+        };
+        let least = LEAST.min(room);
+        let start = scaled(from).min(room - least);
+        let end = scaled(from + long).max(start + least);
         (start, end - start)
     };
-    let (x, width) = side(area.x - screen.x, area.width, screen.width, wide);
-    let (y, height) = side(area.y - screen.y, area.height, screen.height, high);
-    (x, y, width, height)
+    let (x, width) = side(area.x - screen.x, area.width, screen.width, room.width);
+    let (y, height) = side(area.y - screen.y, area.height, screen.height, room.height);
+    Area {
+        x: room.x + x,
+        y: room.y + y,
+        width,
+        height,
+    }
+}
+
+fn spread(space: &Space, wide: i32, high: i32) -> Vec<(&Win, Area, bool)> {
+    let room = Area {
+        x: SPACE,
+        y: SPACE,
+        width: wide - 2 * SPACE,
+        height: high - 2 * SPACE,
+    };
+    let tiled = match &space.tiles {
+        Some(tiles) => tiles.lay(room, SPACE),
+        None => Vec::new(),
+    };
+    space
+        .windows
+        .iter()
+        .map(|win| {
+            let found = tiled.iter().find(|(id, _)| *id == win.id);
+            match found {
+                Some((_, area)) => (win, *area, false),
+                None => (win, within(win.area, space.screen, room), true),
+            }
+        })
+        .collect()
 }
 
 fn label(text: &str, class: &str) -> gtk::Label {
@@ -181,7 +213,7 @@ impl View {
         let high = size.1 - 2 * MARGIN - INFO - hidden;
         let (columns, width) = fit(count, wide, high, ratio(screen));
         view.columns = columns as usize;
-        let height = (f64::from(width) / ratio(screen)) as i32;
+        let height = (f64::from(width) / ratio(screen)).round() as i32;
         let grid = gtk::Box::new(gtk::Orientation::Vertical, GAP);
         grid.set_vexpand(true);
         grid.set_valign(gtk::Align::Center);
@@ -210,7 +242,7 @@ impl View {
             let shelf = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             shelf.set_halign(gtk::Align::Center);
             shelf.append(&label(&t("Hidden", &[]), "heading"));
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, SPACE);
             for win in &desk.hidden {
                 let (name, icon) = names.of(&win.app);
                 let button = window(win, &name, icon, (160, 40));
@@ -251,10 +283,11 @@ impl View {
     ) -> gtk::Box {
         let (width, height) = size;
         let own = ratio(space.screen);
-        let (wide, high) = if own >= f64::from(width) / f64::from(height.max(1)) {
-            (width, (f64::from(width) / own) as i32)
+        let tall = (f64::from(width) / own).round() as i32;
+        let (wide, high) = if tall <= height {
+            (width, tall)
         } else {
-            ((f64::from(height) * own) as i32, height)
+            ((f64::from(height) * own).round() as i32, height)
         };
         let screen = gtk::Fixed::builder()
             .accessible_role(gtk::AccessibleRole::Group)
@@ -263,17 +296,16 @@ impl View {
         screen.set_halign(gtk::Align::Center);
         screen.set_valign(gtk::Align::Center);
         screen.add_css_class("screen");
-        if space.focused {
-            screen.add_css_class("current");
-        }
         let name = t("Workspace %s", &[&space.name]);
         screen.update_property(&[gtk::accessible::Property::Label(&name)]);
-        for win in &space.windows {
-            let (x, y, across, down) = place(win.area, space.screen, wide, high);
+        for (win, area, floats) in spread(space, wide, high) {
             let (app, icon) = names.of(&win.app);
-            let button = window(win, &app, icon, (across, down));
+            let button = window(win, &app, icon, (area.width, area.height));
+            if floats {
+                button.add_css_class("floats");
+            }
             self.hear(&button, win.id, heard);
-            screen.put(&button, f64::from(x), f64::from(y));
+            screen.put(&button, f64::from(area.x), f64::from(area.y));
         }
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.set_size_request(width, height);
