@@ -1,3 +1,4 @@
+pub mod chord;
 pub mod events;
 
 use solanum_common::look::gtk;

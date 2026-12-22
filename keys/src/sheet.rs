@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use desktop_shared::chord::{self, Heard};
 use desktop_shared::{events, scale};
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
@@ -11,7 +12,7 @@ use solanum_common::sway::{self, Binding, Event, EventType, Fallible, Sway};
 use solanum_common::words::t;
 
 use crate::board::{Board, spoken};
-use crate::change::{self, Heard, Kept};
+use crate::change::{self, Kept};
 use crate::groups;
 
 const MARGIN: i32 = 48;
@@ -430,7 +431,7 @@ impl Sheet {
 
     fn key(&self, key: gdk::Key, code: u32, state: gdk::ModifierType) -> glib::Propagation {
         if let Some(at) = self.listening.get() {
-            match change::heard(&WidgetExt::display(&self.window), key, code, state) {
+            match chord::heard(&WidgetExt::display(&self.window), key, code, state) {
                 Heard::Wait => {}
                 Heard::Cancel => self.stop(),
                 Heard::Bare => self
@@ -540,14 +541,14 @@ impl Sheet {
     fn take(&self, at: usize, chord: &str) {
         self.board.show(chord);
         let binding = &self.items[at].binding;
-        if change::base(&binding.chord) == chord {
+        if chord::base(&binding.chord) == chord {
             self.stop();
             return;
         }
         let clash = self.items.iter().enumerate().find(|(each, item)| {
             *each != at
                 && item.binding.locked == binding.locked
-                && change::base(&item.binding.chord) == chord
+                && chord::base(&item.binding.chord) == chord
         });
         if let Some((_, item)) = clash {
             self.locked.set_text(&t(
