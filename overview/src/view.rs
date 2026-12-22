@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -99,6 +100,8 @@ pub struct View {
     search: Search,
     heading: gtk::Label,
     detail: gtk::Label,
+    hints: Hints,
+    told: Cell<Option<(bool, bool)>>,
     boxes: Vec<Shown>,
     cells: Vec<(Target, gtk::Widget)>,
     slide: Slide,
@@ -195,19 +198,6 @@ fn line(text: &str, class: &str) -> gtk::Label {
     line
 }
 
-fn hints() -> Hints {
-    let hints = Hints::new();
-    hints.tell(
-        &[
-            ("Left Right", &t("move", &[])),
-            ("Enter", &t("go to it", &[])),
-            ("Ctrl 1…0", &t("move it to a workspace", &[])),
-        ],
-        &[("Esc", &t("close", &[]))],
-    );
-    hints
-}
-
 fn strip(title: &str, icon: Option<&gio::Icon>, wide: i32, sizes: Sizes) -> gtk::Box {
     let strip = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     strip.add_css_class("strip");
@@ -299,6 +289,8 @@ impl View {
             search,
             heading: line("", "title"),
             detail: line("", "detail"),
+            hints: Hints::new(),
+            told: Cell::default(),
             boxes: Vec::new(),
             cells: Vec::new(),
             slide: Slide::new(&content),
@@ -309,7 +301,9 @@ impl View {
         inside.append(view.slide.widget());
         inside.append(&view.info());
         whole.append(&inside);
-        whole.append(hints().widget());
+        let hints = view.hints.widget();
+        whole.append(hints);
+        view.tell(true, false);
         if sizes.tight {
             whole.add_css_class("tight");
         }
@@ -317,6 +311,7 @@ impl View {
         view.root.set_child(Some(&whole));
         view.root.add_overlay(&view.air);
         window.set_child(Some(&view.root));
+        hints.set_height_request(tall(hints, screen.width));
         let ratio = ratio(screen);
         let room = screen.width - 2 * sizes.margin;
         let mut taken = tall(&whole, screen.width) + sizes.air;
@@ -341,6 +336,21 @@ impl View {
         content.prepend(&grid);
         view.stop(rows.into_iter().chain(shelf));
         view
+    }
+
+    fn tell(&self, marked: bool, searching: bool) {
+        let now = Some((marked, searching));
+        if self.told.replace(now) == now {
+            return;
+        }
+        let own = [
+            ("Left Right", &*t("move", &[])),
+            ("Enter", &t("go to it", &[])),
+            ("Ctrl 1…0", &t("move it to a workspace", &[])),
+        ];
+        let esc = if searching { "clear" } else { "close" };
+        let own = if marked { own.as_slice() } else { &[] };
+        self.hints.tell(own, &[("Esc", &t(esc, &[]))]);
     }
 
     fn info(&self) -> gtk::Box {
@@ -549,6 +559,7 @@ impl View {
         }
         self.heading.set_text(heading);
         self.detail.set_text(detail);
+        self.tell(chosen.is_some(), !filter.is_empty());
         let found = self.boxes.iter().find(|each| Some(each.id) == chosen);
         self.seen.set(found.map(|each| &each.around));
         if let Some(found) = found {

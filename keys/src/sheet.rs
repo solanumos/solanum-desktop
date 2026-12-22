@@ -52,6 +52,8 @@ pub struct Sheet {
     command: gtk::Label,
     locked: gtk::Label,
     board: Board,
+    hints: Hints,
+    told: Cell<Option<(bool, &'static str)>>,
 }
 
 fn label(text: &str, class: &str) -> gtk::Label {
@@ -115,20 +117,6 @@ fn left(event: &Event) -> bool {
         Event::Workspace(workspace) => workspace.change == WorkspaceChange::Reload,
         _ => false,
     }
-}
-
-fn hints() -> Hints {
-    let hints = Hints::new();
-    hints.tell(
-        &[
-            ("Up Down", &t("move", &[])),
-            ("PgUp PgDn", &t("group", &[])),
-            ("Enter", &t("run it", &[])),
-            ("F2", &t("change keys", &[])),
-        ],
-        &[("Esc", &t("close", &[]))],
-    );
-    hints
 }
 
 impl Sheet {
@@ -228,7 +216,8 @@ impl Sheet {
         root.append(&side);
         let whole = gtk::Box::new(gtk::Orientation::Vertical, 0);
         whole.append(&root);
-        whole.append(hints().widget());
+        let hints = Hints::new();
+        whole.append(hints.widget());
         window.set_child(Some(&whole));
         let sheet = Rc::new(Sheet {
             window,
@@ -249,6 +238,8 @@ impl Sheet {
             command,
             locked,
             board,
+            hints,
+            told: Cell::default(),
         });
         sheet.listen();
         sheet.follow();
@@ -287,6 +278,7 @@ impl Sheet {
                     .map(|(at, _)| *at)
             });
             if at.is_some() && at != sheet.chosen.get() {
+                sheet.leave();
                 sheet.choose(at);
             }
         });
@@ -347,8 +339,31 @@ impl Sheet {
         self.choose(chosen);
     }
 
+    fn tell(&self) {
+        let (own, esc) = if self.listening.get().is_some() {
+            (false, "cancel")
+        } else if self.filter.borrow().is_empty() {
+            (self.chosen.get().is_some(), "close")
+        } else {
+            (self.chosen.get().is_some(), "clear")
+        };
+        let now = Some((own, esc));
+        if self.told.replace(now) == now {
+            return;
+        }
+        let keys = [
+            ("Up Down", &*t("move", &[])),
+            ("PgUp PgDn", &t("group", &[])),
+            ("Enter", &t("run it", &[])),
+            ("F2", &t("change keys", &[])),
+        ];
+        let own = if own { keys.as_slice() } else { &[] };
+        self.hints.tell(own, &[("Esc", &t(esc, &[]))]);
+    }
+
     fn choose(&self, at: Option<usize>) {
         self.chosen.set(at);
+        self.tell();
         let shown = self.shown.borrow();
         let found = at.and_then(|at| shown.iter().find(|(each, _)| *each == at));
         let Some((at, row)) = found else {
@@ -542,6 +557,7 @@ impl Sheet {
         ));
         self.locked.set_text("");
         self.board.show("");
+        self.tell();
     }
 
     fn take(&self, at: usize, chord: &str) {
@@ -584,6 +600,7 @@ impl Sheet {
     pub fn leave(&self) {
         if self.listening.take().is_some() {
             self.mode("default");
+            self.tell();
         }
     }
 
