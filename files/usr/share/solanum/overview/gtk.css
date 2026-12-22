@@ -2,6 +2,19 @@ window.overlay {
   background-color: var(--paper);
 }
 
+.overview {
+  margin: 48px 48px 16px;
+}
+
+window.overlay box.hints {
+  padding: 8px 48px;
+}
+
+label.number {
+  min-height: 32px;
+  padding: 0 8px;
+}
+
 .screen {
   background-color: var(--raise);
   box-shadow: inset 0 0 0 1px var(--line);
@@ -39,11 +52,16 @@ button.window.chosen {
 }
 
 button.window.dim {
-  opacity: 0.3;
+  border-color: var(--line);
+  color: var(--soft);
+}
+
+button.window.dim image {
+  opacity: 0;
 }
 
 button.window.lifted {
-  opacity: 0.5;
+  box-shadow: 4px 4px 0 0 var(--ink);
 }
 
 button.window image {
@@ -52,12 +70,11 @@ button.window image {
 
 button.window label.detail {
   color: inherit;
-  font-size: 12px;
 }
 
 button.fresh {
   margin: 0;
-  border: 1px dashed var(--soft);
+  border: 1px solid var(--line);
   background-color: transparent;
   color: var(--soft);
   box-shadow: none;
@@ -71,5 +88,5 @@ button.fresh:hover {
 }
 
 button.fresh > label {
-  font-size: 32px;
+  font-size: 24.75pt;
 }

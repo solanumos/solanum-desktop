@@ -280,12 +280,9 @@ impl Overview {
                 Some(space) => t("Workspace %s", &[&space.name]),
                 None => t("Hidden", &[]),
             });
-            if !filter.is_empty() {
-                parts.push(t("Filter: %s", &[&*filter]));
-            }
         }
         if let Some(view) = self.view.borrow().as_ref() {
-            view.mark(current, &shown, &heading, &parts.join(" · "));
+            view.mark(current, &shown, &filter, &heading, &parts.join(" · "));
         }
     }
 

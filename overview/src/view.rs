@@ -3,14 +3,15 @@ use std::rc::Rc;
 
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gio, graphene, pango};
+use solanum_common::look::{self, Hints};
 use solanum_common::words::t;
 
 use crate::desk::{Area, Desk, Space, Win};
 
-const GAP: i32 = 28;
-const CAPTION: i32 = 30;
+const GAP: i32 = 32;
+const CAPTION: i32 = 40;
 const MARGIN: i32 = 48;
-const INFO: i32 = 150;
+const INFO: i32 = 152;
 const HIDDEN: i32 = 72;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -49,6 +50,7 @@ impl Names {
 pub struct View {
     pub root: gtk::Box,
     pub columns: usize,
+    search: gtk::SearchEntry,
     heading: gtk::Label,
     detail: gtk::Label,
     boxes: Vec<(i64, gtk::Button)>,
@@ -105,30 +107,16 @@ fn line(text: &str, class: &str) -> gtk::Label {
     line
 }
 
-fn hints() -> gtk::FlowBox {
-    let hints = gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .can_focus(false)
-        .max_children_per_line(8)
-        .column_spacing(16)
-        .halign(gtk::Align::Center)
-        .build();
-    hints.add_css_class("hints");
-    let pairs = [
-        ("Left Right", t("choose", &[])),
-        ("Enter", t("go to it", &[])),
-        ("Ctrl 1…0", t("move it to a workspace", &[])),
-        ("", t("type to filter", &[])),
-        ("Esc", t("close", &[])),
-    ];
-    for (keys, word) in pairs {
-        let pair = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        for key in keys.split_whitespace() {
-            pair.append(&label(key, "key"));
-        }
-        pair.append(&label(&word, "hint"));
-        hints.append(&pair);
-    }
+fn hints() -> Hints {
+    let hints = Hints::new();
+    hints.tell(
+        &[
+            ("Left Right", &t("move", &[])),
+            ("Enter", &t("go to it", &[])),
+            ("Ctrl 1…0", &t("move it to a workspace", &[])),
+        ],
+        &[("Esc", &t("close", &[]))],
+    );
     hints
 }
 
@@ -161,14 +149,20 @@ fn window(win: &Win, name: &str, icon: Option<gio::Icon>, size: (i32, i32)) -> g
 
 impl View {
     pub fn build(desk: &Desk, names: &mut Names, size: (i32, i32), heard: &Heard) -> View {
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
-        root.add_css_class("overview");
-        root.set_margin_top(MARGIN);
-        root.set_margin_start(MARGIN);
-        root.set_margin_end(MARGIN);
+        let root = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let inside = gtk::Box::new(gtk::Orientation::Vertical, 16);
+        inside.add_css_class("overview");
+        inside.set_vexpand(true);
+        let search = look::search();
+        search.set_can_focus(false);
+        search.set_can_target(false);
+        search.set_halign(gtk::Align::Center);
+        search.set_size_request(look::SIDE, -1);
+        inside.append(&search);
         let mut view = View {
             root,
             columns: 1,
+            search,
             heading: line("", "title"),
             detail: line("", "detail"),
             boxes: Vec::new(),
@@ -211,7 +205,7 @@ impl View {
                 .all(|space| space.number != Some(*number))
         });
         row.append(&view.fresh(Target::Number(fresh.unwrap_or(1)), (width, height), heard));
-        view.root.append(&grid);
+        inside.append(&grid);
         if !desk.hidden.is_empty() {
             let shelf = gtk::Box::new(gtk::Orientation::Horizontal, 8);
             shelf.set_halign(gtk::Align::Center);
@@ -229,15 +223,15 @@ impl View {
                 .propagate_natural_width(true)
                 .build();
             shelf.append(&scrolled);
-            view.root.append(&shelf);
+            inside.append(&shelf);
             view.shelf = Some((scrolled, row));
         }
         let info = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        info.set_margin_bottom(MARGIN / 2);
         info.append(&view.heading);
         info.append(&view.detail);
-        info.append(&hints());
-        view.root.append(&info);
+        inside.append(&info);
+        view.root.append(&inside);
+        view.root.append(hints().widget());
         view
     }
 
@@ -291,7 +285,13 @@ impl View {
         };
         let cell = gtk::Box::new(gtk::Orientation::Vertical, 8);
         cell.append(&frame);
-        cell.append(&line(&caption, "heading"));
+        let number = line(&caption, "title");
+        number.add_css_class("number");
+        number.set_halign(gtk::Align::Center);
+        if space.focused {
+            number.add_css_class("inverted");
+        }
+        cell.append(&number);
         self.cells
             .push((Target::Name(space.name.clone()), screen.upcast()));
         cell
@@ -309,12 +309,22 @@ impl View {
         button.connect_clicked(move |_| heard(Act::Visit(aim.clone())));
         let cell = gtk::Box::new(gtk::Orientation::Vertical, 8);
         cell.append(&button);
-        cell.append(&label(&name, "heading"));
+        let caption = label(&name, "heading");
+        caption.set_height_request(CAPTION - 8);
+        cell.append(&caption);
         self.cells.push((target, button.upcast()));
         cell
     }
 
-    pub fn mark(&self, chosen: Option<i64>, shown: &[i64], heading: &str, detail: &str) {
+    pub fn mark(
+        &self,
+        chosen: Option<i64>,
+        shown: &[i64],
+        filter: &str,
+        heading: &str,
+        detail: &str,
+    ) {
+        self.search.set_text(filter);
         for (id, button) in &self.boxes {
             set(button, "chosen", Some(*id) == chosen);
             set(button, "dim", !shown.contains(id));
