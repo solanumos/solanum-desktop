@@ -1,13 +1,13 @@
 mod apps;
 mod bar;
 mod desk;
-mod events;
 mod settings;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use desktop_shared::events;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib};
 use solanum_common::sway::Sway;
@@ -144,7 +144,8 @@ fn begin(app: &gtk::Application, sway: Sway, settings: Settings) {
         bars: RefCell::default(),
     });
     let (kept, quit) = (Rc::clone(&dock), app.clone());
-    let heard = events::follow(&dock.sway.borrow(), move |gone| {
+    let wanted = events::more_than_a_title;
+    let heard = events::follow(&dock.sway.borrow(), &events::DESK, wanted, move |gone| {
         if gone {
             quit.quit();
         } else {

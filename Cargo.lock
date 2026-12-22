@@ -922,6 +922,7 @@ dependencies = [
 name = "solanum-dock"
 version = "0.1.0"
 dependencies = [
+ "desktop-shared",
  "solanum-common",
 ]
 

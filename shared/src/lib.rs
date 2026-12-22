@@ -1,3 +1,5 @@
+pub mod events;
+
 use solanum_common::look::gtk;
 
 pub fn scale() -> f64 {

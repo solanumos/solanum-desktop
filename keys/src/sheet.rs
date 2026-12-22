@@ -1,11 +1,7 @@
 use std::cell::{Cell, RefCell};
-use std::io::{Read, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::rc::Rc;
-use std::thread;
 
-use desktop_shared::scale;
+use desktop_shared::{events, scale};
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib, pango};
@@ -109,6 +105,14 @@ fn width(sway: &mut Sway) -> i32 {
     let outputs = sway.outputs().unwrap_or_default();
     let output = outputs.iter().find(|output| output.focused);
     output.map_or(0, |output| output.rect.width)
+}
+
+fn left(event: &Event) -> bool {
+    match event {
+        Event::Mode(mode) => mode.change != change::MODE,
+        Event::Workspace(workspace) => workspace.change == WorkspaceChange::Reload,
+        _ => false,
+    }
 }
 
 fn hints() -> Hints {
@@ -288,47 +292,16 @@ impl Sheet {
     }
 
     fn follow(self: &Rc<Self>) {
-        let kinds = [EventType::Mode, EventType::Workspace];
-        let Ok(events) = self.sway.borrow().events(&kinds) else {
-            return;
-        };
-        let Ok((reader, mut writer)) = UnixStream::pair() else {
-            return;
-        };
-        if reader.set_nonblocking(true).is_err() {
-            return;
-        }
-        let spawned = thread::Builder::new()
-            .name(String::from("keys-mode"))
-            .spawn(move || {
-                for event in events {
-                    let left = match &event {
-                        Event::Mode(mode) => mode.change != change::MODE,
-                        Event::Workspace(workspace) => workspace.change == WorkspaceChange::Reload,
-                        _ => false,
-                    };
-                    if left && writer.write_all(&[1]).is_err() {
-                        return;
-                    }
-                }
-            });
-        if spawned.is_err() {
-            return;
-        }
         let weak = Rc::downgrade(self);
-        let condition = glib::IOCondition::IN | glib::IOCondition::HUP;
-        glib::unix_fd_add_local(reader.as_raw_fd(), condition, move |_, condition| {
-            let mut buffer = [0u8; 64];
-            while matches!((&reader).read(&mut buffer), Ok(read) if read > 0) {}
+        let kinds = [EventType::Mode, EventType::Workspace];
+        let heard = events::follow(&self.sway.borrow(), &kinds, left, move |_| {
             if let Some(sheet) = weak.upgrade() {
                 sheet.ended();
             }
-            if condition.contains(glib::IOCondition::HUP) {
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
-            }
         });
+        if let Err(error) = heard {
+            log::warn(format_args!("Sway's modes couldn't be followed: {error}"));
+        }
     }
 
     fn ended(&self) {
