@@ -210,6 +210,7 @@ impl Bar {
         button.add_css_class("app");
         button.set_tooltip_text(Some(&app.name));
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
+        inside.add_css_class("face");
         let display = WidgetExt::display(&self.window);
         inside.append(&picture(app, &display));
         let marks = gtk::Box::new(gtk::Orientation::Horizontal, 4);

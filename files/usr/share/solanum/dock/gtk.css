@@ -9,7 +9,7 @@ window.dock box.apps {
 
 window.dock button.app {
   margin: 0;
-  padding: 4px 4px 8px;
+  padding: 0 0 4px;
   border: none;
   background-color: transparent;
   color: var(--ink);
@@ -17,11 +17,15 @@ window.dock button.app {
   transform: none;
 }
 
-window.dock button.app:hover {
+window.dock box.face {
+  padding: 4px;
+}
+
+window.dock button.app:hover > box.face {
   background-color: var(--dim);
 }
 
-window.dock button.app.focused {
+window.dock button.app.focused > box.face {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
