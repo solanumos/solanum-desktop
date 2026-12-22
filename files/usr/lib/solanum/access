@@ -16,7 +16,7 @@ toggle() {
   elif command -v "$program" >/dev/null; then
     setsid -f "$@" >/dev/null 2>&1
   else
-    tell "$program isn't installed" "The app installer has it."
+    tell "$program isn't installed" "Software has it"
     exit 1
   fi
 }
