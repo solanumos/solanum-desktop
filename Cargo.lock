@@ -139,6 +139,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "96a6ac251f4a2aca6b3f91340350eab87ae57c3f127ffeb585e92bd336717991"
 
 [[package]]
+name = "desktop-renderer"
+version = "0.1.0"
+
+[[package]]
 name = "downcast-rs"
 version = "1.2.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -925,6 +929,7 @@ dependencies = [
 name = "solanum-keys"
 version = "0.1.0"
 dependencies = [
+ "desktop-renderer",
  "libc",
  "solanum-common",
 ]
@@ -933,6 +938,7 @@ dependencies = [
 name = "solanum-overview"
 version = "0.1.0"
 dependencies = [
+ "desktop-renderer",
  "solanum-common",
 ]
 

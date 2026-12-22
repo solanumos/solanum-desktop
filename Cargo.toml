@@ -1,5 +1,5 @@
 [workspace]
-members = ["dock", "edges", "keys", "overview", "pointer", "snap"]
+members = ["dock", "edges", "keys", "overview", "pointer", "renderer", "snap"]
 resolver = "3"
 
 [workspace.package]
@@ -9,4 +9,5 @@ rust-version = "1.85"
 publish = false
 
 [workspace.dependencies]
+desktop-renderer = { path = "renderer" }
 solanum-common = { path = "../solanum-common" }

@@ -442,6 +442,7 @@ impl Overview {
 
 fn main() -> glib::ExitCode {
     log::start("overview");
+    desktop_renderer::choose();
     let app = gtk::Application::builder().application_id(ID).build();
     look::start(&app, "overview");
     let open: RefCell<Option<Rc<Overview>>> = RefCell::default();
