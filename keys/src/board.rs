@@ -28,13 +28,29 @@ const NAMES: [(&str, &str); 14] = [
     ("Period", "."),
 ];
 
+const SPOKEN: [(&str, &str); 12] = [
+    ("Return", "Enter"),
+    ("Escape", "Esc"),
+    ("XF86AudioRaiseVolume", "Volume up"),
+    ("XF86AudioLowerVolume", "Volume down"),
+    ("XF86AudioMute", "Mute"),
+    ("XF86AudioMicMute", "Microphone mute"),
+    ("XF86AudioPlay", "Play"),
+    ("XF86AudioNext", "Next"),
+    ("XF86AudioPrev", "Previous"),
+    ("XF86MonBrightnessUp", "Brightness up"),
+    ("XF86MonBrightnessDown", "Brightness down"),
+    ("XF86PowerOff", "Power"),
+];
+
 pub fn spoken(chord: &str) -> String {
-    let name = |part: &str| match part {
-        "Return" => String::from("Enter"),
-        "Escape" => String::from("Esc"),
-        part => part.to_string(),
+    let (keys, when) = chord.split_at(chord.find(" (").unwrap_or(chord.len()));
+    let name = |part: &str| {
+        let found = SPOKEN.iter().find(|(name, _)| *name == part);
+        found.map_or(part, |(_, word)| *word).to_string()
     };
-    chord.split('+').map(name).collect::<Vec<_>>().join("+")
+    let keys: Vec<String> = keys.split('+').map(name).collect();
+    keys.join("+") + when
 }
 
 fn id(part: &str) -> String {
