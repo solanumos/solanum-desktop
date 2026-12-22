@@ -79,18 +79,17 @@ fn ratio(screen: Area) -> f64 {
 }
 
 fn place(area: Area, screen: Area, wide: i32, high: i32) -> (i32, i32, i32, i32) {
-    let across = f64::from(wide) / f64::from(screen.width.max(1));
-    let down = f64::from(high) / f64::from(screen.height.max(1));
-    let x = (f64::from(area.x - screen.x) * across).max(0.0) as i32;
-    let y = (f64::from(area.y - screen.y) * down).max(0.0) as i32;
-    let x = x.min(wide - 6).max(0);
-    let y = y.min(high - 6).max(0);
-    let width = ((f64::from(area.width) * across) as i32)
-        .max(6)
-        .min(wide - x);
-    let height = ((f64::from(area.height) * down) as i32)
-        .max(6)
-        .min(high - y);
+    let edge = |at: i32, whole: i32, room: i32| {
+        let scaled = f64::from(at) * f64::from(room) / f64::from(whole.max(1));
+        (scaled.round() as i32).clamp(0, room)
+    };
+    let side = |from: i32, long: i32, whole: i32, room: i32| {
+        let start = edge(from, whole, room).min(room - 6).max(0);
+        let end = edge(from + long, whole, room).max(start + 6).min(room);
+        (start, end - start)
+    };
+    let (x, width) = side(area.x - screen.x, area.width, screen.width, wide);
+    let (y, height) = side(area.y - screen.y, area.height, screen.height, high);
     (x, y, width, height)
 }
 
