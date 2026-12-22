@@ -51,25 +51,25 @@ fn label(text: &str, class: &str) -> gtk::Label {
 
 fn keys(chord: &str) -> gtk::Box {
     let keys = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    for part in chord.split('+') {
-        keys.append(&label(part, "key"));
+    let mut parts = chord.split('+').peekable();
+    while let Some(part) = parts.next() {
+        let key = label(part, "key");
+        if parts.peek().is_some() {
+            key.add_css_class("held");
+        }
+        keys.append(&key);
     }
     keys
 }
 
-fn row(item: &Item, sizes: &gtk::SizeGroup) -> gtk::ListBoxRow {
+fn row(item: &Item) -> gtk::ListBoxRow {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-    let chord = keys(&spoken(&item.binding.chord));
-    sizes.add_widget(&chord);
-    line.append(&chord);
     let name = gtk::Label::new(Some(&item.binding.name));
     name.set_xalign(0.0);
     name.set_hexpand(true);
     name.set_ellipsize(pango::EllipsizeMode::End);
     line.append(&name);
-    if item.binding.locked {
-        line.append(&label(&t("Lock screen", &[]), "hint"));
-    }
+    line.append(&keys(&spoken(&item.binding.chord)));
     let row = gtk::ListBoxRow::new();
     row.set_child(Some(&line));
     row.update_property(&[
@@ -151,7 +151,6 @@ impl Sheet {
         list.set_activate_on_single_click(false);
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_key(|at| items[*at].group);
-        let sizes = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         let (mut rows, mut headers) = (Vec::new(), Vec::new());
         for at in order {
             let group = items[at].group;
@@ -160,7 +159,7 @@ impl Sheet {
                 list.append(&header);
                 headers.push((group, header));
             }
-            let row = row(&items[at], &sizes);
+            let row = row(&items[at]);
             list.append(&row);
             rows.push((at, row));
         }

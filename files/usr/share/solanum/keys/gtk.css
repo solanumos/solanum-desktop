@@ -19,6 +19,7 @@ list.keys {
 }
 
 list.keys row {
+  min-height: 20px;
   padding: 4px 8px;
 }
 
@@ -28,8 +29,18 @@ list.keys row:hover {
 
 list.keys row.group,
 list.keys row.group:hover {
+  min-height: 16px;
   padding-top: 16px;
   background-color: transparent;
+}
+
+list.keys label.key {
+  min-height: 20px;
+}
+
+list.keys label.key.held {
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--soft);
 }
 
 list.keys row:selected {
