@@ -1,7 +1,8 @@
 mod desk;
+mod taken;
 mod view;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
 use desktop_shared::events;
@@ -13,6 +14,7 @@ use solanum_common::sway::{Fallible, Sway};
 use solanum_common::words::t;
 
 use desk::{Desk, Win};
+use taken::{Press, Taken, aimed};
 use view::{Act, Heard, Names, Target, View};
 
 const ID: &str = "org.solanumos.Overview";
@@ -53,6 +55,7 @@ struct Overview {
     moving: Cell<bool>,
     late: Cell<bool>,
     gone: Cell<bool>,
+    taken: OnceCell<Rc<Taken>>,
 }
 
 impl Overview {
@@ -83,6 +86,7 @@ impl Overview {
             moving: Cell::new(false),
             late: Cell::new(false),
             gone: Cell::new(false),
+            taken: OnceCell::new(),
         });
         overview.listen();
         overview.build();
@@ -116,6 +120,16 @@ impl Overview {
         });
     }
 
+    fn take(self: &Rc<Self>, keys: &gtk::EventControllerKey) {
+        let weak = Rc::downgrade(self);
+        let taken = Taken::over(&self.window, keys, move |command| {
+            if let Some(overview) = weak.upgrade() {
+                overview.obey(command);
+            }
+        });
+        let _ = self.taken.set(taken);
+    }
+
     fn listen(self: &Rc<Self>) {
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -124,6 +138,7 @@ impl Overview {
             Some(overview) => overview.key(key, code, state),
             None => glib::Propagation::Proceed,
         });
+        self.take(&keys);
         self.window.add_controller(keys);
         let click = gtk::GestureClick::new();
         let weak = Rc::downgrade(self);
@@ -455,6 +470,7 @@ impl Overview {
             gdk::Key::End => self.step(isize::MAX),
             gdk::Key::Up => self.climb(-1),
             gdk::Key::Down => self.climb(1),
+            _ if self.passed(key, code, state) => {}
             gdk::Key::Escape if !self.filter.borrow().is_empty() => {
                 self.filter.borrow_mut().clear();
                 self.mark();
@@ -483,6 +499,35 @@ impl Overview {
             }
         }
         glib::Propagation::Stop
+    }
+
+    fn passed(&self, key: gdk::Key, code: u32, state: gdk::ModifierType) -> bool {
+        let Some(taken) = self.taken.get() else {
+            return false;
+        };
+        match taken.press(&WidgetExt::display(&self.window), key, code, state) {
+            Press::Own => return false,
+            Press::Bound(Some(command)) => self.obey(&command),
+            Press::Bound(None) | Press::Again => {}
+        }
+        true
+    }
+
+    fn obey(&self, command: &str) {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        let marked = self.current(&self.shown());
+        match (&words[..], aimed(command), marked) {
+            (["focus", "left"], ..) => self.step(-1),
+            (["focus", "right"], ..) => self.step(1),
+            (["focus", "up"], ..) => self.climb(-1),
+            (["focus", "down"], ..) => self.climb(1),
+            (["exec", "solanum-hide" | "solanum-snap", _], _, Some(id)) => {
+                self.run(&format!("{command} {id}"));
+            }
+            (_, Some(act), Some(id)) => self.run(&format!("[con_id={id}] {act}")),
+            (_, Some(_), None) => {}
+            _ => self.run(command),
+        }
     }
 
     fn run(&self, command: &str) {

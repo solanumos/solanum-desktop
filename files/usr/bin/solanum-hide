@@ -2,11 +2,12 @@
 set -euo pipefail
 
 group="${1:-}"
-[[ $group =~ ^(pad|min)$ ]] || {
-  echo "usage: solanum-hide pad|min" >&2
+id="${2:-}"
+[[ $group =~ ^(pad|min)$ && $id =~ ^[0-9]*$ ]] || {
+  echo "usage: solanum-hide pad|min [WINDOW]" >&2
   exit 1
 }
 other=min
 [[ $group == pad ]] || other=pad
-id="$(swaymsg -t get_tree | jq -r '.. | objects | select(.focused and .pid) | .id')"
+[[ -n $id ]] || id="$(swaymsg -t get_tree | jq -r '.. | objects | select(.focused and .pid) | .id')"
 [[ -z $id ]] || swaymsg "[con_id=$id] unmark _$other-$id, mark --add _$group-$id, move scratchpad" >/dev/null
