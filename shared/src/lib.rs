@@ -1,5 +1,6 @@
 pub mod chord;
 pub mod events;
+pub mod search;
 
 use solanum_common::look::gtk;
 

@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 use desktop_shared::scale;
+use desktop_shared::search::Search;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gio, glib, graphene, pango};
-use solanum_common::look::{self, Hints, Slide, Stops};
+use solanum_common::look::{Hints, Slide, Stops};
 use solanum_common::words::t;
 
 use crate::desk::{Area, Desk, Space, Win};
@@ -32,6 +33,7 @@ pub enum Target {
 pub enum Act {
     Go(i64),
     Visit(Target),
+    Search(String),
 }
 
 pub type Heard = Rc<dyn Fn(Act)>;
@@ -94,7 +96,7 @@ pub struct View {
     pub root: gtk::Overlay,
     pub columns: usize,
     sizes: Sizes,
-    search: gtk::SearchEntry,
+    search: Search,
     heading: gtk::Label,
     detail: gtk::Label,
     boxes: Vec<Shown>,
@@ -283,12 +285,11 @@ impl View {
         let inside = gtk::Box::new(gtk::Orientation::Vertical, PART);
         inside.add_css_class("overview");
         inside.set_vexpand(true);
-        let search = look::search();
-        search.set_can_focus(false);
-        search.set_can_target(false);
-        search.set_halign(gtk::Align::Center);
-        search.set_size_request(look::SIDE, -1);
-        inside.append(&search);
+        let typed = Rc::clone(heard);
+        let search = Search::default();
+        search.on_typed(move |text| typed(Act::Search(text.to_string())));
+        search.widget().set_halign(gtk::Align::Center);
+        inside.append(search.widget());
         let content = gtk::Box::new(gtk::Orientation::Vertical, PART);
         content.add_css_class("cells");
         let mut view = View {
@@ -541,7 +542,7 @@ impl View {
         heading: &str,
         detail: &str,
     ) {
-        self.search.set_text(filter);
+        self.search.show(filter);
         for each in &self.boxes {
             set(&each.button, "chosen", Some(each.id) == chosen);
             set(&each.button, "dim", !shown.contains(&each.id));
@@ -596,6 +597,12 @@ impl View {
     pub fn scrolls(&self) -> bool {
         let along = self.slide.view().vadjustment();
         along.upper() - along.page_size() >= 1.0
+    }
+
+    pub fn search_at(&self, x: f64, y: f64) -> bool {
+        let search = self.search.widget().upcast_ref::<gtk::Widget>();
+        let picked = self.picked(x, y);
+        picked.is_some_and(|picked| &picked == search || picked.is_ancestor(search))
     }
 
     pub fn target_at(&self, x: f64, y: f64) -> Option<Target> {

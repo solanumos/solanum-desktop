@@ -2,6 +2,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use desktop_shared::chord::{self, Heard};
+use desktop_shared::search::Search;
 use desktop_shared::{events, scale};
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
@@ -45,7 +46,7 @@ pub struct Sheet {
     list: gtk::ListBox,
     nothing: gtk::Label,
     scrolled: gtk::ScrolledWindow,
-    search: gtk::SearchEntry,
+    search: Search,
     count: gtk::Label,
     name: gtk::Label,
     command: gtk::Label,
@@ -162,12 +163,9 @@ impl Sheet {
         let top = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
         top.add_css_class("top");
         top.append(&label(&t("Keys", &[]), "title"));
-        let search = look::search();
-        search.set_can_focus(false);
-        search.set_can_target(false);
-        search.set_valign(gtk::Align::Center);
-        search.set_size_request(look::SIDE, -1);
-        top.append(&search);
+        let search = Search::default();
+        search.widget().set_valign(gtk::Align::Center);
+        top.append(search.widget());
         let count = label("", "detail");
         count.set_hexpand(true);
         count.set_xalign(1.0);
@@ -269,6 +267,14 @@ impl Sheet {
         });
         self.window.add_controller(keys);
         let weak = Rc::downgrade(self);
+        self.search.on_typed(move |text| {
+            if let Some(sheet) = weak.upgrade() {
+                sheet.leave();
+                sheet.filter.replace(text.to_string());
+                sheet.fill();
+            }
+        });
+        let weak = Rc::downgrade(self);
         self.list.connect_row_selected(move |_, row| {
             let Some(sheet) = weak.upgrade() else {
                 return;
@@ -337,7 +343,7 @@ impl Sheet {
             .filter(|at| shown.iter().any(|(each, _)| each == at))
             .or_else(|| shown.first().map(|(at, _)| *at));
         *self.shown.borrow_mut() = shown;
-        self.search.set_text(&self.filter.borrow());
+        self.search.show(&self.filter.borrow());
         self.choose(chosen);
     }
 

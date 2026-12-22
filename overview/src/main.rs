@@ -146,6 +146,7 @@ impl Overview {
             if let Some(overview) = weak.upgrade() {
                 match overview.target(x, y, None) {
                     Some(target) => overview.visit(&target),
+                    None if overview.searches(x, y) => {}
                     None => overview.close(),
                 }
             }
@@ -256,6 +257,12 @@ impl Overview {
         self.view.borrow().as_ref().is_some_and(View::scrolls)
     }
 
+    fn searches(&self, x: f64, y: f64) -> bool {
+        let view = self.view.borrow();
+        let at = self.inside(x, y).zip(view.as_ref());
+        at.is_some_and(|((x, y), view)| view.search_at(x, y))
+    }
+
     fn target(&self, x: f64, y: f64, lifted: Option<i64>) -> Option<Target> {
         let (x, y) = self.inside(x, y)?;
         let target = self.view.borrow().as_ref()?.target_at(x, y)?;
@@ -274,6 +281,10 @@ impl Overview {
                 match act {
                     Act::Go(id) => overview.go(id),
                     Act::Visit(target) => overview.visit(&target),
+                    Act::Search(text) => {
+                        overview.filter.replace(text);
+                        overview.mark();
+                    }
                 }
             }
         });
