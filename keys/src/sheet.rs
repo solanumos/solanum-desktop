@@ -13,7 +13,7 @@ use solanum_common::sway::ipc::WorkspaceChange;
 use solanum_common::sway::{self, Binding, Event, EventType, Fallible, Sway};
 use solanum_common::words::t;
 
-use crate::board::Board;
+use crate::board::{Board, spoken};
 use crate::change::{self, Heard, Kept};
 use crate::groups;
 
@@ -60,7 +60,7 @@ fn keys(chord: &str) -> gtk::Box {
 
 fn row(item: &Item, sizes: &gtk::SizeGroup) -> gtk::ListBoxRow {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-    let chord = keys(&item.binding.chord);
+    let chord = keys(&spoken(&item.binding.chord));
     sizes.add_widget(&chord);
     line.append(&chord);
     let name = gtk::Label::new(Some(&item.binding.name));
@@ -75,7 +75,7 @@ fn row(item: &Item, sizes: &gtk::SizeGroup) -> gtk::ListBoxRow {
     row.set_child(Some(&line));
     row.update_property(&[
         gtk::accessible::Property::Label(&item.binding.name),
-        gtk::accessible::Property::Description(&item.binding.chord),
+        gtk::accessible::Property::Description(&spoken(&item.binding.chord)),
     ]);
     row
 }
@@ -504,7 +504,7 @@ impl Sheet {
             .set_text(&t("New keys for %s", &[&item.binding.name]));
         self.command.set_text(&t(
             "Press them now, or Esc to keep %s",
-            &[&item.binding.chord],
+            &[&spoken(&item.binding.chord)],
         ));
         self.locked.set_text("");
         self.board.show("");
@@ -525,7 +525,7 @@ impl Sheet {
         if let Some((_, item)) = clash {
             self.locked.set_text(&t(
                 "%s already runs %s. Press other keys",
-                &[&chord, &item.binding.name],
+                &[&spoken(chord), &item.binding.name],
             ));
             return;
         }

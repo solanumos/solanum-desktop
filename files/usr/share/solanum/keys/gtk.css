@@ -30,13 +30,11 @@ list.keys row.group {
 
 .board label.cap {
   padding: 0;
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--soft);
-  font-size: 11px;
 }
 
 .board label.cap.lit {
-  border-color: var(--ink);
   background-color: var(--ink);
   color: var(--paper);
 }

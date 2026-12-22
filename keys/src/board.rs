@@ -1,7 +1,7 @@
 use solanum_common::look::gtk;
 use solanum_common::look::gtk::prelude::*;
 
-const UNIT: f32 = 30.0;
+const UNIT: f32 = 32.0;
 const GAP: i32 = 4;
 const ROWS: [&str; 6] = [
     "Esc:1.5 F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Print=Prt:1.5",
@@ -27,6 +27,15 @@ const NAMES: [(&str, &str); 14] = [
     ("Comma", ","),
     ("Period", "."),
 ];
+
+pub fn spoken(chord: &str) -> String {
+    let name = |part: &str| match part {
+        "Return" => String::from("Enter"),
+        "Escape" => String::from("Esc"),
+        part => part.to_string(),
+    };
+    chord.split('+').map(name).collect::<Vec<_>>().join("+")
+}
 
 fn id(part: &str) -> String {
     if let Some((_, id)) = NAMES.iter().find(|(name, _)| *name == part) {
@@ -61,6 +70,7 @@ impl Board {
                     .filter(|(id, _)| !id.is_empty())
                     .unwrap_or((key, key));
                 let cap = gtk::Label::new(Some(text));
+                cap.add_css_class("key");
                 cap.add_css_class("cap");
                 cap.set_size_request((wide * (UNIT + GAP as f32)) as i32 - GAP, UNIT as i32);
                 row.append(&cap);
