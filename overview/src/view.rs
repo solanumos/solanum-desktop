@@ -101,7 +101,7 @@ pub struct View {
     heading: gtk::Label,
     detail: gtk::Label,
     hints: Hints,
-    told: Cell<Option<(bool, bool)>>,
+    told: Cell<Option<(bool, &'static str)>>,
     boxes: Vec<Shown>,
     cells: Vec<(Target, gtk::Widget)>,
     slide: Slide,
@@ -303,7 +303,7 @@ impl View {
         whole.append(&inside);
         let hints = view.hints.widget();
         whole.append(hints);
-        view.tell(true, false);
+        view.tell(true, "close");
         if sizes.tight {
             whole.add_css_class("tight");
         }
@@ -338,8 +338,8 @@ impl View {
         view
     }
 
-    fn tell(&self, marked: bool, searching: bool) {
-        let now = Some((marked, searching));
+    fn tell(&self, marked: bool, esc: &'static str) {
+        let now = Some((marked, esc));
         if self.told.replace(now) == now {
             return;
         }
@@ -348,7 +348,6 @@ impl View {
             ("Enter", &t("go to it", &[])),
             ("Ctrl 1…0", &t("move it to a workspace", &[])),
         ];
-        let esc = if searching { "clear" } else { "close" };
         let own = if marked { own.as_slice() } else { &[] };
         self.hints.tell(own, &[("Esc", &t(esc, &[]))]);
     }
@@ -559,7 +558,14 @@ impl View {
         }
         self.heading.set_text(heading);
         self.detail.set_text(detail);
-        self.tell(chosen.is_some(), !filter.is_empty());
+        let esc = if self.root.has_css_class("carrying") {
+            "cancel"
+        } else if filter.is_empty() {
+            "close"
+        } else {
+            "clear"
+        };
+        self.tell(chosen.is_some(), esc);
         let found = self.boxes.iter().find(|each| Some(each.id) == chosen);
         self.seen.set(found.map(|each| &each.around));
         if let Some(found) = found {
@@ -635,6 +641,7 @@ impl View {
         carried.set_size_request(wide, -1);
         self.air.put(&carried, 0.0, 0.0);
         self.root.add_css_class("carrying");
+        self.tell(true, "cancel");
         for each in &self.boxes {
             set(&each.button, "lifted", each.id == id);
         }

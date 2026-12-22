@@ -213,24 +213,40 @@ impl Overview {
             }
         });
         let weak = Rc::downgrade(self);
+        drag.connect_cancel(move |_, _| {
+            if let Some(overview) = weak.upgrade() {
+                overview.put_back();
+            }
+        });
+        let weak = Rc::downgrade(self);
         drag.connect_drag_end(move |_, dx, dy| {
             let Some(overview) = weak.upgrade() else {
                 return;
             };
-            let lifted = overview.lifted.take();
-            if let (Some((id, x, y)), true) = (lifted, overview.moving.replace(false)) {
-                if let Some(view) = overview.view.borrow().as_ref() {
-                    view.let_go();
-                }
-                if let Some(target) = overview.target(x + dx, y + dy, Some(id)) {
-                    overview.send(id, &target);
-                }
-            }
-            if overview.late.take() {
-                overview.refresh();
+            let carried = overview.lifted.get().filter(|_| overview.moving.get());
+            let dropped = carried.and_then(|(id, x, y)| {
+                let target = overview.target(x + dx, y + dy, Some(id))?;
+                Some((id, target))
+            });
+            overview.put_back();
+            if let Some((id, target)) = dropped {
+                overview.send(id, &target);
             }
         });
         drag
+    }
+
+    fn put_back(self: &Rc<Self>) {
+        self.lifted.set(None);
+        if self.moving.replace(false) {
+            if let Some(view) = self.view.borrow().as_ref() {
+                view.let_go();
+            }
+            self.mark();
+        }
+        if self.late.take() {
+            self.refresh();
+        }
     }
 
     fn lift(&self, id: i64) {
@@ -462,6 +478,7 @@ impl Overview {
             | gdk::ModifierType::ALT_MASK
             | gdk::ModifierType::SUPER_MASK
             | gdk::ModifierType::META_MASK;
+        let pressed = state.contains(gdk::ModifierType::BUTTON1_MASK);
         let shown = self.shown();
         let current = self.current(&shown);
         let digit = key
@@ -482,6 +499,7 @@ impl Overview {
             gdk::Key::Up => self.climb(-1),
             gdk::Key::Down => self.climb(1),
             _ if self.passed(key, code, state) => {}
+            gdk::Key::Escape if self.moving.get() || pressed => self.put_back(),
             gdk::Key::Escape if !self.filter.borrow().is_empty() => {
                 self.filter.borrow_mut().clear();
                 self.mark();
@@ -569,6 +587,9 @@ impl Overview {
 
     fn close(&self) {
         self.gone.set(true);
+        self.lifted.set(None);
+        self.moving.set(false);
+        self.late.set(false);
         self.window.destroy();
     }
 }
