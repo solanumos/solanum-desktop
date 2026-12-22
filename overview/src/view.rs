@@ -11,13 +11,16 @@ use crate::desk::{Area, Desk, Space, Win};
 const GAP: i32 = 32;
 const CAPTION: i32 = 40;
 const MARGIN: i32 = 48;
-const INFO: i32 = 152;
-const HIDDEN: i32 = 72;
+const HEAD: i32 = 112;
+const FOOT: i32 = 144;
+const SHELF: i32 = 112;
 const SPACE: i32 = 8;
 const LEAST: i32 = 28;
 const LOWEST: i32 = 36;
 const ICON: i32 = 16;
 const NAMED: i32 = 56;
+const KEPT: (i32, i32) = (160, 40);
+const BAR: i32 = 12;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -241,9 +244,9 @@ impl View {
             .map_or(Area::default(), |space| space.screen);
         let several = desk.several();
         let count = desk.spaces.len() as i32 + 1;
-        let hidden = if desk.hidden.is_empty() { 0 } else { HIDDEN };
+        let shelf = if desk.hidden.is_empty() { 0 } else { SHELF };
         let wide = size.0 - 2 * MARGIN;
-        let high = size.1 - 2 * MARGIN - INFO - hidden;
+        let high = size.1 - HEAD - FOOT - shelf;
         let (columns, width) = fit(count, wide, high, ratio(screen));
         view.columns = columns as usize;
         let height = (f64::from(width) / ratio(screen)).round() as i32;
@@ -272,21 +275,29 @@ impl View {
         row.append(&view.fresh(Target::Number(fresh.unwrap_or(1)), (width, height), heard));
         inside.append(&grid);
         if !desk.hidden.is_empty() {
-            let shelf = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+            let shelf = gtk::Box::new(gtk::Orientation::Vertical, 8);
+            shelf.add_css_class("shelf");
             shelf.set_halign(gtk::Align::Center);
             shelf.append(&label(&t("Hidden", &[]), "heading"));
             let row = gtk::Box::new(gtk::Orientation::Horizontal, SPACE);
             for win in &desk.hidden {
                 let (name, icon) = names.of(&win.app);
-                let button = window(win, &name, icon.as_ref(), (160, 40));
+                let strip = strip(&win.title, icon.as_ref(), KEPT.0);
+                strip.set_halign(gtk::Align::Center);
+                let button = button(win, &name, KEPT, &strip);
+                button.add_css_class("kept");
                 view.hear(&button, win.id, heard);
                 row.append(&button);
             }
             let scrolled = gtk::ScrolledWindow::builder()
                 .child(&row)
                 .vscrollbar_policy(gtk::PolicyType::Never)
+                .overlay_scrolling(false)
                 .propagate_natural_width(true)
                 .build();
+            if desk.hidden.len() as i32 * (KEPT.0 + SPACE) - SPACE > wide {
+                scrolled.set_size_request(-1, KEPT.1 + BAR);
+            }
             shelf.append(&scrolled);
             inside.append(&shelf);
             view.shelf = Some((scrolled, row));

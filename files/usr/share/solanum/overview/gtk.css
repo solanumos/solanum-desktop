@@ -6,6 +6,14 @@ window.overlay {
   margin: 48px 48px 16px;
 }
 
+.overview box.shelf {
+  margin: 16px 0 32px;
+}
+
+.overview box.shelf scrollbar {
+  padding: 8px 0 0;
+}
+
 window.overlay box.hints {
   padding: 8px 48px;
 }
@@ -53,7 +61,8 @@ button.window box.strip {
   box-shadow: inset 0 -1px 0 0 var(--line);
 }
 
-button.window.low box.strip {
+button.window.low box.strip,
+button.window.kept box.strip {
   min-height: 0;
   box-shadow: none;
 }
@@ -62,7 +71,8 @@ button.window.floats {
   box-shadow: inset 0 0 0 1px var(--soft), 0 0 0 4px var(--raise);
 }
 
-button.window:hover box.strip {
+button.window:hover:not(.kept) box.strip,
+button.window.kept:hover {
   background-color: var(--dim);
 }
 
@@ -74,7 +84,8 @@ button.window.chosen.floats {
   box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 4px var(--raise);
 }
 
-button.window.chosen box.strip {
+button.window.chosen:not(.kept) box.strip,
+button.window.chosen.kept {
   background-color: var(--ink);
   color: var(--paper);
   box-shadow: none;
