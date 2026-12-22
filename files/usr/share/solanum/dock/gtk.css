@@ -52,3 +52,8 @@ window.dock box.marks > box.dot {
 window.dock box.marks > .hatch {
   color: var(--ink);
 }
+
+popover.caption > contents {
+  padding: 4px 8px;
+  box-shadow: inset 0 0 0 1px var(--soft);
+}

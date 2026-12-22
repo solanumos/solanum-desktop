@@ -14,6 +14,7 @@ use crate::settings::Show;
 
 const WAIT: Duration = Duration::from_millis(400);
 const MARKS: usize = 3;
+const ABOVE: i32 = 4;
 
 pub enum Act {
     Press(String),
@@ -28,10 +29,18 @@ struct Tile {
     marks: gtk::Box,
 }
 
+#[derive(Clone)]
+struct Caption {
+    popover: gtk::Popover,
+    name: gtk::Label,
+    wait: Rc<RefCell<Option<glib::SourceId>>>,
+}
+
 pub struct Bar {
     pub output: String,
     window: gtk::ApplicationWindow,
     row: gtk::Box,
+    caption: Caption,
     strip: gtk::ApplicationWindow,
     span: gtk::DrawingArea,
     tiles: RefCell<Vec<Tile>>,
@@ -94,6 +103,67 @@ fn picture(app: &App, display: &gdk::Display) -> gtk::Widget {
     label.upcast()
 }
 
+impl Caption {
+    fn above(parent: &gtk::Box) -> Caption {
+        let name = gtk::Label::new(None);
+        let popover = gtk::Popover::builder()
+            .accessible_role(gtk::AccessibleRole::Tooltip)
+            .child(&name)
+            .position(gtk::PositionType::Top)
+            .has_arrow(false)
+            .autohide(false)
+            .can_focus(false)
+            .can_target(false)
+            .build();
+        popover.add_css_class("caption");
+        popover.set_offset(0, -ABOVE);
+        popover.set_parent(parent);
+        Caption {
+            popover,
+            name,
+            wait: Rc::default(),
+        }
+    }
+
+    fn put(&self, tile: &gtk::Button, name: &str) {
+        let bounds = self
+            .popover
+            .parent()
+            .and_then(|parent| tile.compute_bounds(&parent));
+        let Some(bounds) = bounds else {
+            return;
+        };
+        let (left, wide) = (bounds.x() as i32, bounds.width() as i32);
+        self.name.set_text(name);
+        self.popover
+            .set_pointing_to(Some(&gdk::Rectangle::new(left, 0, wide, 1)));
+        self.popover.popup();
+    }
+
+    fn say(&self, tile: &gtk::Button, name: &str) {
+        if self.popover.is_visible() {
+            self.put(tile, name);
+            return;
+        }
+        self.hush();
+        let (caption, tile, name) = (self.clone(), tile.downgrade(), name.to_string());
+        let wait = glib::timeout_add_local_once(WAIT, move || {
+            caption.wait.take();
+            if let Some(tile) = tile.upgrade().filter(|tile| tile.is_mapped()) {
+                caption.put(&tile, &name);
+            }
+        });
+        *self.wait.borrow_mut() = Some(wait);
+    }
+
+    fn hush(&self) {
+        if let Some(wait) = self.wait.take() {
+            wait.remove();
+        }
+        self.popover.popdown();
+    }
+}
+
 impl Tile {
     fn update(&self, app: &App) {
         class(&self.button, "focused", app.focused().is_some());
@@ -134,7 +204,9 @@ impl Bar {
         look::reserve(&window, show == Show::Always);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.add_css_class("apps");
-        window.set_child(Some(&row));
+        let whole = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        whole.append(&row);
+        window.set_child(Some(&whole));
         let strip = gtk::ApplicationWindow::new(app);
         strip.set_title(Some(&t("Dock's edge", &[])));
         strip.set_default_size(1, 1);
@@ -148,6 +220,7 @@ impl Bar {
             output,
             window,
             row,
+            caption: Caption::above(&whole),
             strip,
             span,
             tiles: RefCell::default(),
@@ -167,6 +240,7 @@ impl Bar {
         let weak = Rc::downgrade(&bar);
         motion.connect_leave(move |_| {
             if let Some(bar) = weak.upgrade() {
+                bar.caption.hush();
                 bar.leave();
             }
         });
@@ -194,6 +268,7 @@ impl Bar {
                     .all(|(tile, app)| tile.key == app.key)
         };
         if !same {
+            self.caption.hush();
             while let Some(child) = self.row.first_child() {
                 self.row.remove(&child);
             }
@@ -208,7 +283,14 @@ impl Bar {
     fn tile(&self, app: &App) -> Tile {
         let button = gtk::Button::new();
         button.add_css_class("app");
-        button.set_tooltip_text(Some(&app.name));
+        let motion = gtk::EventControllerMotion::new();
+        let (caption, tile, name) = (self.caption.clone(), button.downgrade(), app.name.clone());
+        motion.connect_enter(move |_, _, _| {
+            if let Some(tile) = tile.upgrade() {
+                caption.say(&tile, &name);
+            }
+        });
+        button.add_controller(motion);
         let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
         inside.add_css_class("face");
         let display = WidgetExt::display(&self.window);
@@ -219,7 +301,11 @@ impl Bar {
         inside.append(&marks);
         button.set_child(Some(&inside));
         let (heard, key) = (Rc::clone(&self.heard), app.key.clone());
-        button.connect_clicked(move |_| heard(Act::Press(key.clone())));
+        let caption = self.caption.clone();
+        button.connect_clicked(move |_| {
+            caption.hush();
+            heard(Act::Press(key.clone()));
+        });
         let flags =
             gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE;
         let scroll = gtk::EventControllerScroll::new(flags);
@@ -253,6 +339,7 @@ impl Bar {
                 Show::Off => false,
             };
         if !up {
+            self.caption.hush();
             self.hovered.set(false);
             if let Some(wait) = self.wait.take() {
                 wait.remove();
@@ -288,6 +375,8 @@ impl Bar {
     }
 
     pub fn close(&self) {
+        self.caption.hush();
+        self.caption.popover.unparent();
         self.window.destroy();
         self.strip.destroy();
     }
