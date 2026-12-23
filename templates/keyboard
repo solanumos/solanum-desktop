@@ -1,0 +1,20 @@
+--fn
+{{ body }} 14
+--bg
+{{ raise_strip }}
+--fg
+{{ bg_strip }}
+--fg-sp
+{{ dim_strip }}
+--press
+{{ line_strip }}
+--press-sp
+{{ line_strip }}
+--swipe
+{{ line_strip }}
+--swipe-sp
+{{ line_strip }}
+--text
+{{ fg_strip }}
+--text-sp
+{{ fg_strip }}
