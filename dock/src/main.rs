@@ -104,20 +104,31 @@ impl Dock {
         if *self.screens.borrow() == screens {
             return self.refresh();
         }
-        for bar in self.bars.take() {
-            bar.close();
-        }
+        let mut old: Vec<_> = self
+            .screens
+            .take()
+            .into_iter()
+            .zip(self.bars.take())
+            .collect();
         let mut bars = Vec::new();
-        for (monitor, output) in &screens {
+        for screen in &screens {
+            if let Some(at) = old.iter().position(|(before, _)| before == screen) {
+                bars.push(old.remove(at).1);
+                continue;
+            }
             let weak = Rc::downgrade(self);
             let heard: Heard = Rc::new(move |act| {
                 if let Some(dock) = weak.upgrade() {
                     dock.act(&act);
                 }
             });
+            let (monitor, output) = screen;
             let show = self.settings.show;
             let output = output.to_string();
             bars.push(Bar::new(&self.app, monitor, output, show, heard));
+        }
+        for (_, bar) in old {
+            bar.close();
         }
         *self.screens.borrow_mut() = screens;
         *self.bars.borrow_mut() = bars;
