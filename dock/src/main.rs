@@ -8,13 +8,14 @@ use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use desktop_shared::apps::Entries;
 use desktop_shared::events;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib};
 use solanum_common::sway::Sway;
 use solanum_common::{log, look, run};
 
-use apps::{App, Entries};
+use apps::App;
 use bar::{Act, Bar, Heard};
 use settings::{Settings, Show};
 
