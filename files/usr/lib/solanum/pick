@@ -61,6 +61,15 @@ done <"$ini"
 letter=120 usual=44 written="${own[font]:=monospace}"
 [[ ${written,,} != *mono* ]] || letter=84 usual=62
 
+columns=""
+if ((letter == 120 && ${#rows[@]} > 2)) && [[ " ${kept[*]-} " == *" --index "* ]]; then
+  columns=yes
+  for row in "${rows[@]}"; do
+    [[ $row == *"  "* && ${#row} -ge 60 ]] || columns=""
+  done
+  [[ -z $columns ]] || width=48
+fi
+
 if [[ ${own[width]:=$usual} == "$usual" ]]; then
   width=$(((${width:-62} * 84 + letter - 1) / letter))
 else
@@ -104,10 +113,13 @@ picker+=(${look[@]+"${look[@]}"} ${kept[@]+"${kept[@]}"})
 if [[ -x /usr/lib/solanum/until-locked ]]; then
   picker=(/usr/lib/solanum/until-locked "${picker[@]}")
 fi
-if ((${#rows[@]} > 0)); then
-  exec 3<&0 < <(
-    printf '%s\n' "${rows[@]}"
-    ((${#rows[@]} <= most)) || exec cat <&3
-  )
+listed() {
+  printf '%s\n' "${rows[@]}"
+  ((${#rows[@]} <= most)) || cat <&3
+}
+if [[ -n $columns ]]; then
+  exec 3<&0 < <(listed | sed -E 's/ {2,}›$/ ›/; t; s/ {2,}/: /')
+elif ((${#rows[@]} > 0)); then
+  exec 3<&0 < <(listed)
 fi
 exec "${picker[@]}" 2>/dev/null
