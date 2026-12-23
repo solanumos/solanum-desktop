@@ -1,3 +1,4 @@
+mod card;
 mod desk;
 mod taken;
 mod view;
@@ -14,9 +15,10 @@ use solanum_common::look::{self, Layer};
 use solanum_common::sway::{Fallible, Sway};
 use solanum_common::words::t;
 
+use card::Names;
 use desk::{Desk, Win};
 use taken::{Press, Taken, aimed};
-use view::{Act, Heard, Names, Target, View, about};
+use view::{Act, Heard, Target, View, place};
 
 const ID: &str = "org.solanumos.Overview";
 const DRAG: f64 = 10.0;
@@ -274,9 +276,9 @@ impl Overview {
         let Some(win) = all.into_iter().find(|win| win.id == id) else {
             return;
         };
-        let icon = self.names.borrow_mut().of(&win.app).1;
+        let app = self.names.borrow_mut().of(win).app;
         if let Some(view) = self.view.borrow().as_ref() {
-            view.lift(id, &win.title, icon.as_ref());
+            view.lift(id, &app);
         }
     }
 
@@ -380,7 +382,7 @@ impl Overview {
             .into_iter()
             .filter(|win| {
                 let place = desk.space_of(win.id).map_or(&hidden, |space| &space.name);
-                let name = names.of(&win.app).0;
+                let name = names.of(win).app;
                 let text = format!("{} {} {name} {place}", win.title, win.app).to_lowercase();
                 words.iter().all(|word| text.contains(word))
             })
@@ -400,19 +402,20 @@ impl Overview {
         let filter = self.filter.borrow();
         let all = order(&desk);
         let found = all.iter().find(|win| Some(win.id) == current);
-        let heading = match found {
-            Some(win) => win.title.clone(),
-            None if all.is_empty() => t("No windows are open", &[]),
-            None if !filter.is_empty() => t("Nothing matches %s", &[&*filter]),
-            None => String::new(),
+        let told = found.map(|win| self.names.borrow_mut().of(win));
+        let (heading, title) = match told {
+            Some(told) => (told.app, told.title),
+            None if all.is_empty() => (t("No windows are open", &[]), String::new()),
+            None if filter.is_empty() => Default::default(),
+            None => (t("Nothing matches %s", &[&*filter]), String::new()),
         };
         let detail = match found {
-            Some(win) => about(win, &desk, &self.names.borrow_mut().of(&win.app).0),
+            Some(win) => place(win, &desk),
             None if !filter.is_empty() => t("Press Esc to clear the search", &[]),
             None => String::new(),
         };
         if let Some(view) = self.view.borrow().as_ref() {
-            view.mark(current, &shown, &filter, &heading, &detail);
+            view.mark(current, &shown, &filter, [&heading, &title, &detail]);
         }
     }
 
