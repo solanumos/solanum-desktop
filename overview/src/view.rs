@@ -148,10 +148,14 @@ fn spread<'a>(space: &'a Space, (wide, high): (i32, i32), names: &mut Names) -> 
         tile.lay(own, SPACE)
     });
     let tiled = tiled.map(|(id, area)| (id, area, false));
-    let placed = tiled.chain(floating.map(|(id, area)| (id, area, true)));
-    let laid = placed.filter_map(|(id, area, floats)| {
+    let placed: Vec<_> = tiled
+        .chain(floating.map(|(id, area)| (id, area, true)))
+        .collect();
+    let areas: Vec<Area> = placed.iter().map(|(_, area, _)| *area).collect();
+    let laid = placed.into_iter().enumerate();
+    let laid = laid.filter_map(|(at, (id, area, floats))| {
         let win = space.windows.iter().find(|win| win.id == id)?;
-        let card = Card::new(names.of(win), area);
+        let card = Card::new(names.of(win), area, &areas[at + 1..]);
         Some(Laid {
             win,
             area,
@@ -381,7 +385,7 @@ impl View {
             ..Area::default()
         };
         let cards = desk.hidden.iter();
-        let cards = cards.map(|win| Card::new(names.of(win), own));
+        let cards = cards.map(|win| Card::new(names.of(win), own, &[]));
         let cards: Vec<Card> = cards.collect();
         self.faces.fit(&[cards.iter().collect()]);
         for (win, card) in desk.hidden.iter().zip(&cards) {

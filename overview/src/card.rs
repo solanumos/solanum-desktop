@@ -8,6 +8,8 @@ use crate::desk::{Area, Win};
 
 const NARROW: i32 = 96;
 const LOW: i32 = 36;
+const BANDS: [i32; 2] = [44, 28];
+const BESIDE: i32 = 144;
 const GAP: i32 = 4;
 const EDGE: i32 = 8;
 const PAD: i32 = 8;
@@ -70,6 +72,45 @@ fn caseless(text: &str) -> bool {
     letters.any(|c| !c.is_lowercase() && !c.is_uppercase())
 }
 
+fn clear(own: Area, over: &[Area]) -> Area {
+    let mut free = own;
+    for each in over {
+        let (right, foot) = (free.x + free.width, free.y + free.height);
+        let (across, down) = (each.x + each.width, each.y + each.height);
+        let edge = free.height / 4;
+        let beside = each.x >= right || across <= free.x;
+        if beside || each.y >= foot - edge || down <= free.y + edge {
+            continue;
+        }
+        let band = |x: i32, y: i32, width: i32, height: i32| Area {
+            x,
+            y,
+            width: width.max(0),
+            height: height.max(0),
+        };
+        let above = band(free.x, free.y, free.width, each.y - free.y);
+        let below = band(free.x, down, free.width, foot - down);
+        let before = band(free.x, free.y, each.x - free.x, free.height);
+        let after = band(across, free.y, right - across, free.height);
+        let level = if below.height > above.height {
+            below
+        } else {
+            above
+        };
+        let side = if after.width > before.width {
+            after
+        } else {
+            before
+        };
+        let more = level.width * level.height >= side.width * side.height;
+        let [usual, small] = BANDS.map(|least| level.height >= least);
+        let wide = side.width >= BESIDE;
+        let leveled = usual || !wide && (small || more);
+        free = if leveled { level } else { side };
+    }
+    free
+}
+
 fn lines(layout: &pango::Layout) -> String {
     let text = layout.text();
     let lines = (0..layout.line_count()).filter_map(|at| layout.line_readonly(at));
@@ -89,7 +130,8 @@ pub struct Card {
 }
 
 impl Card {
-    pub fn new(told: Told, own: Area) -> Card {
+    pub fn new(told: Told, own: Area, over: &[Area]) -> Card {
+        let free = clear(own, over);
         let name = gtk::Label::new(None);
         name.set_halign(gtk::Align::Center);
         name.set_justify(gtk::Justification::Center);
@@ -102,10 +144,20 @@ impl Card {
         root.set_valign(gtk::Align::Center);
         root.append(&name);
         root.append(&title);
+        let (left, top) = (free.x - own.x, free.y - own.y);
+        let right = own.width - free.width - left;
+        let (start, end) = match gtk::Widget::default_direction() {
+            gtk::TextDirection::Rtl => (right, left),
+            _ => (left, right),
+        };
+        root.set_margin_start(start);
+        root.set_margin_end(end);
+        root.set_margin_top(top);
+        root.set_margin_bottom(own.height - free.height - top);
         Card {
             root,
             told,
-            size: (own.width, own.height),
+            size: (free.width, free.height),
             name,
             title,
         }
