@@ -4,17 +4,17 @@ use std::time::Duration;
 
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, gio, glib};
-use solanum_common::look::layer_shell::LayerShell;
+use solanum_common::look::layer_shell::{Edge as LayerEdge, LayerShell};
 use solanum_common::look::{self, Edge, Layer};
 use solanum_common::words::t;
 
 use crate::apps::App;
 use crate::desk::Screen;
+use crate::middle::Middle;
 use crate::settings::Show;
 
 const WAIT: Duration = Duration::from_millis(400);
 const MARKS: usize = 3;
-const ABOVE: i32 = 4;
 
 pub enum Act {
     Press(String),
@@ -31,8 +31,10 @@ struct Tile {
 
 #[derive(Clone)]
 struct Caption {
-    popover: gtk::Popover,
+    whole: gtk::Box,
     name: gtk::Label,
+    middle: Middle,
+    shown: Rc<Cell<bool>>,
     wait: Rc<RefCell<Option<glib::SourceId>>>,
 }
 
@@ -45,10 +47,17 @@ pub struct Bar {
     span: gtk::DrawingArea,
     tiles: RefCell<Vec<Tile>>,
     show: Show,
+    kept: Cell<i32>,
     screen: Cell<Screen>,
     hovered: Cell<bool>,
     wait: RefCell<Option<glib::SourceId>>,
     heard: Heard,
+}
+
+fn across(window: &gtk::ApplicationWindow) {
+    for edge in [LayerEdge::Left, LayerEdge::Right] {
+        window.set_anchor(edge, true);
+    }
 }
 
 fn class(widget: &impl IsA<gtk::Widget>, name: &str, on: bool) {
@@ -104,44 +113,18 @@ fn picture(app: &App, display: &gdk::Display) -> gtk::Widget {
 }
 
 impl Caption {
-    fn above(parent: &gtk::Box) -> Caption {
-        let name = gtk::Label::new(None);
-        let popover = gtk::Popover::builder()
-            .accessible_role(gtk::AccessibleRole::Tooltip)
-            .child(&name)
-            .position(gtk::PositionType::Top)
-            .has_arrow(false)
-            .autohide(false)
-            .can_focus(false)
-            .can_target(false)
-            .build();
-        popover.add_css_class("caption");
-        popover.set_offset(0, -ABOVE);
-        popover.set_parent(parent);
-        Caption {
-            popover,
-            name,
-            wait: Rc::default(),
-        }
-    }
-
     fn put(&self, tile: &gtk::Button, name: &str) {
-        let bounds = self
-            .popover
-            .parent()
-            .and_then(|parent| tile.compute_bounds(&parent));
-        let Some(bounds) = bounds else {
+        let Some(bounds) = tile.compute_bounds(&self.whole) else {
             return;
         };
-        let (left, wide) = (bounds.x() as i32, bounds.width() as i32);
         self.name.set_text(name);
-        self.popover
-            .set_pointing_to(Some(&gdk::Rectangle::new(left, 0, wide, 1)));
-        self.popover.popup();
+        self.shown.set(true);
+        self.middle
+            .name_at(Some((bounds.x() + bounds.width() / 2.0) as i32));
     }
 
     fn say(&self, tile: &gtk::Button, name: &str) {
-        if self.popover.is_visible() {
+        if self.shown.get() {
             self.put(tile, name);
             return;
         }
@@ -160,7 +143,9 @@ impl Caption {
         if let Some(wait) = self.wait.take() {
             wait.remove();
         }
-        self.popover.popdown();
+        if self.shown.replace(false) {
+            self.middle.name_at(None);
+        }
     }
 }
 
@@ -201,30 +186,47 @@ impl Bar {
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Dock", &[])));
         look::layer(&window, Layer::Dock(Edge::Bottom), Some(monitor));
-        look::reserve(&window, show == Show::Always);
+        across(&window);
         let row = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         row.add_css_class("apps");
         let whole = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        whole.add_css_class("whole");
         whole.append(&row);
-        window.set_child(Some(&whole));
+        let name = gtk::Label::new(None);
+        let tag = gtk::Box::builder()
+            .accessible_role(gtk::AccessibleRole::Tooltip)
+            .can_target(false)
+            .build();
+        tag.add_css_class("caption");
+        tag.append(&name);
+        let (held, middle) = Middle::holding(&[whole.upcast_ref(), tag.upcast_ref()]);
+        window.set_child(Some(&held));
         let strip = gtk::ApplicationWindow::new(app);
         strip.set_title(Some(&t("Dock's edge", &[])));
         strip.set_default_size(1, 1);
         look::layer(&strip, Layer::Dock(Edge::Bottom), Some(monitor));
         strip.set_exclusive_zone(-1);
+        across(&strip);
         strip.add_css_class("strip");
         let span = gtk::DrawingArea::new();
         span.set_draw_func(|_, _, _, _| {});
-        strip.set_child(Some(&span));
+        strip.set_child(Some(&Middle::holding(&[span.upcast_ref()]).0));
         let bar = Rc::new(Bar {
             output,
             window,
             row,
-            caption: Caption::above(&whole),
+            caption: Caption {
+                whole,
+                name,
+                middle,
+                shown: Rc::default(),
+                wait: Rc::default(),
+            },
             strip,
             span,
             tiles: RefCell::default(),
             show,
+            kept: Cell::new(0),
             screen: Cell::default(),
             hovered: Cell::new(false),
             wait: RefCell::default(),
@@ -345,8 +347,13 @@ impl Bar {
                 wait.remove();
             }
         }
-        let (_, wide, _, _) = self.window.measure(gtk::Orientation::Horizontal, -1);
-        self.span.set_content_width(wide);
+        let usual = |way| self.caption.whole.measure(way, -1).1;
+        self.span
+            .set_content_width(usual(gtk::Orientation::Horizontal));
+        let tall = usual(gtk::Orientation::Vertical);
+        if self.show == Show::Always && self.kept.replace(tall) != tall {
+            self.window.set_exclusive_zone(tall);
+        }
         self.strip
             .set_visible(!screen.full && self.show == Show::Auto);
         self.window.set_visible(up);
@@ -376,7 +383,6 @@ impl Bar {
 
     pub fn close(&self) {
         self.caption.hush();
-        self.caption.popover.unparent();
         self.window.destroy();
         self.strip.destroy();
     }

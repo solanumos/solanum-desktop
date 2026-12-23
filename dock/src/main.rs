@@ -1,6 +1,7 @@
 mod apps;
 mod bar;
 mod desk;
+mod middle;
 mod settings;
 
 use std::cell::RefCell;
@@ -65,7 +66,9 @@ impl Dock {
         };
         if app.windows.is_empty() {
             if let (Act::Press(_), Some(entry)) = (act, &app.entry) {
-                if let Err(error) = run::detach("gtk-launch", &[&entry.id]) {
+                let mut words = desktop_renderer::without().to_vec();
+                words.extend(["gtk-launch", &entry.id]);
+                if let Err(error) = run::detach(words[0], &words[1..]) {
                     log::warn(format_args!("{} couldn't start: {error}", entry.id));
                 }
             }
@@ -188,6 +191,7 @@ fn main() -> glib::ExitCode {
             return glib::ExitCode::FAILURE;
         }
     };
+    desktop_renderer::choose();
     let app = gtk::Application::builder().application_id(ID).build();
     look::start(&app, "dock");
     let waiting = RefCell::new(Some((sway, settings)));

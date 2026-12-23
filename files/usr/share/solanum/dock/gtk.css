@@ -1,6 +1,11 @@
-window.dock.strip {
+window.layer.dock {
   background-color: transparent;
   box-shadow: none;
+}
+
+window.dock box.whole {
+  background-color: var(--raise);
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
 window.dock box.apps {
@@ -53,7 +58,8 @@ window.dock box.marks > .hatch {
   color: var(--ink);
 }
 
-popover.caption > contents {
+window.dock box.caption {
   padding: 4px 8px;
+  background-color: var(--paper);
   box-shadow: inset 0 0 0 1px var(--soft);
 }
