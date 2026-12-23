@@ -46,6 +46,11 @@ fn focused(node: &Node) -> Option<&Node> {
     children(node).find_map(focused)
 }
 
+fn first(node: &Node) -> Option<&Node> {
+    let id = node.focus.first()?;
+    children(node).find(|child| child.id == *id)
+}
+
 fn floating(node: &Node, found: &mut HashMap<i64, Rect>) {
     if node.node_type == NodeType::FloatingCon {
         found.insert(node.id, frame(node));
@@ -148,6 +153,7 @@ struct Edges {
     rest: Duration,
     drawn: Option<Instant>,
     back: HashMap<String, String>,
+    count: usize,
 }
 
 fn quote(text: &str) -> String {
@@ -176,8 +182,10 @@ impl Edges {
             rest: BACK,
             drawn: None,
             back: HashMap::new(),
+            count: 0,
         };
         let tree = edges.sway.tree()?;
+        edges.count = tree.nodes.len();
         edges.remember(&tree);
         edges.view = view(&tree, &edges.sway.workspaces()?);
         Ok(edges)
@@ -220,6 +228,7 @@ impl Edges {
             return Ok(false);
         }
         let tree = self.sway.tree()?;
+        self.keys_back(&tree)?;
         if placed {
             self.remember(&tree);
         }
@@ -245,6 +254,22 @@ impl Edges {
                 Act::NONE
             }
         }
+    }
+
+    fn keys_back(&mut self, tree: &Node) -> Fallible<()> {
+        let screens = tree.nodes.len();
+        let fewer = screens < std::mem::replace(&mut self.count, screens);
+        let Some(screen) = first(tree).filter(|_| fewer && focused(tree).is_none()) else {
+            return Ok(());
+        };
+        let mut last = screen;
+        while let Some(next) = first(last) {
+            last = next;
+        }
+        self.sway.run(&match &screen.name {
+            Some(name) if last.pid.is_none() => format!("focus output {}", quote(name)),
+            _ => format!("[con_id={}] focus", last.id),
+        })
     }
 
     fn remember(&mut self, tree: &Node) {
