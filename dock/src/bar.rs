@@ -274,14 +274,18 @@ impl Bar {
         };
         if !same {
             self.caption.hush();
-            while let Some(child) = self.row.first_child() {
-                self.row.remove(&child);
-            }
+            self.clear();
             let tiles = apps.iter().map(|app| self.tile(app)).collect();
             *self.tiles.borrow_mut() = tiles;
         }
         for (tile, app) in self.tiles.borrow().iter().zip(apps) {
             tile.update(app);
+        }
+    }
+
+    fn clear(&self) {
+        while let Some(child) = self.row.first_child() {
+            self.row.remove(&child);
         }
     }
 
@@ -386,6 +390,7 @@ impl Bar {
 
     pub fn close(&self) {
         self.caption.hush();
+        self.clear();
         self.window.destroy();
         self.strip.destroy();
     }
