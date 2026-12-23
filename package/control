@@ -1,7 +1,7 @@
 Package: solanum-desktop
 Architecture: any
 Maintainer: Ahmadlolbit <ahmadyassin714@gmail.com>
-Depends: ${shlibs:Depends}, sway, swaybg, xwayland, jq, fuzzel, kanshi, wdisplays, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, xdg-utils, libgtk-3-bin, dbus-bin, dbus-user-session, brightnessctl, playerctl, libnotify-bin, fonts-jetbrains-mono, bibata-cursor-theme
+Depends: ${shlibs:Depends}, solanum-common, sway, swaybg, xwayland, jq, fuzzel, kanshi, wdisplays, xdg-desktop-portal-wlr, xdg-desktop-portal-gtk, xdg-utils, libgtk-3-bin, dbus-bin, dbus-user-session, brightnessctl, playerctl, libnotify-bin, fonts-jetbrains-mono, bibata-cursor-theme
 Breaks: solanum-bar (<< 0~20261214000000)
 Replaces: solanum-bar (<< 0~20261214000000)
 Recommends: solanum-bar, solanum-launcher, solanum-notifications, solanum-lock, solanum-idle, solanum-screenshot, solanum-clipboard, solanum-terminal, solanum-audio, solanum-auth, solanum-network, fonts-ibm-plex, procps, wl-clipboard, orca, speech-dispatcher, wvkbd
