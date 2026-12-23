@@ -58,6 +58,12 @@ impl Names {
     }
 }
 
+struct Place {
+    target: Target,
+    screen: gtk::Widget,
+    whole: gtk::Box,
+}
+
 struct Shown {
     id: i64,
     button: gtk::Button,
@@ -74,7 +80,7 @@ pub struct View {
     hints: Hints,
     told: Cell<Option<(bool, &'static str)>>,
     boxes: Vec<Shown>,
-    cells: Vec<(Target, gtk::Widget)>,
+    places: Vec<Place>,
     slide: Slide,
     seen: Rc<glib::WeakRef<gtk::Widget>>,
     air: gtk::Fixed,
@@ -269,7 +275,7 @@ impl View {
             hints: Hints::new(),
             told: Cell::default(),
             boxes: Vec::new(),
-            cells: Vec::new(),
+            places: Vec::new(),
             slide: Slide::new(&content),
             seen: Rc::default(),
             air: gtk::Fixed::new(),
@@ -493,8 +499,11 @@ impl View {
             number.add_css_class("inverted");
         }
         cell.append(&number);
-        self.cells
-            .push((Target::Name(space.name.clone()), screen.upcast()));
+        self.places.push(Place {
+            target: Target::Name(space.name.clone()),
+            screen: screen.upcast(),
+            whole: cell.clone(),
+        });
         cell
     }
 
@@ -513,7 +522,11 @@ impl View {
         let heading = label(&name, "heading");
         heading.set_height_request(caption - SPACE);
         cell.append(&heading);
-        self.cells.push((target, button.upcast()));
+        self.places.push(Place {
+            target,
+            screen: button.upcast(),
+            whole: cell.clone(),
+        });
         cell
     }
 
@@ -590,10 +603,14 @@ impl View {
             let bounds = widget.compute_bounds(&self.root);
             bounds.is_some_and(|bounds| bounds.contains_point(&point))
         };
-        self.cells
+        if !holds(self.slide.widget().upcast_ref()) {
+            return None;
+        }
+        let place = self
+            .places
             .iter()
-            .find(|(_, cell)| holds(cell) && holds(self.slide.widget().upcast_ref()))
-            .map(|(target, _)| target.clone())
+            .find(|each| holds(each.whole.upcast_ref()));
+        place.map(|place| place.target.clone())
     }
 
     pub fn lift(&self, id: i64, title: &str, icon: Option<&gio::Icon>) {
@@ -613,8 +630,8 @@ impl View {
         if let Some(carried) = self.air.first_child() {
             self.air.move_(&carried, x + HAND, y + HAND);
         }
-        for (each, cell) in &self.cells {
-            set(cell, "aimed", Some(each) == target);
+        for place in &self.places {
+            set(&place.screen, "aimed", Some(&place.target) == target);
         }
     }
 
@@ -626,8 +643,8 @@ impl View {
         for each in &self.boxes {
             each.button.remove_css_class("lifted");
         }
-        for (_, cell) in &self.cells {
-            cell.remove_css_class("aimed");
+        for place in &self.places {
+            place.screen.remove_css_class("aimed");
         }
     }
 }
