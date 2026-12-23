@@ -4,6 +4,7 @@ mod view;
 
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use desktop_shared::events;
 use solanum_common::log;
@@ -19,6 +20,7 @@ use view::{Act, Heard, Names, Target, View, about};
 
 const ID: &str = "org.solanumos.Overview";
 const DRAG: f64 = 10.0;
+const CUT: Duration = Duration::from_millis(100);
 const HERE: &str = "--no-auto-back-and-forth";
 
 fn quote(name: &str) -> String {
@@ -61,6 +63,7 @@ struct Overview {
     chosen: Cell<Option<i64>>,
     lifted: Cell<Option<(i64, f64, f64)>>,
     moving: Cell<bool>,
+    cut: Cell<Option<Instant>>,
     held: Cell<(f64, f64)>,
     late: Cell<bool>,
     gone: Cell<bool>,
@@ -93,6 +96,7 @@ impl Overview {
             filter: RefCell::default(),
             lifted: Cell::default(),
             moving: Cell::new(false),
+            cut: Cell::default(),
             held: Cell::default(),
             late: Cell::new(false),
             gone: Cell::new(false),
@@ -228,6 +232,8 @@ impl Overview {
         let weak = Rc::downgrade(self);
         drag.connect_cancel(move |_, _| {
             if let Some(overview) = weak.upgrade() {
+                let moved = overview.moving.get();
+                overview.cut.set(moved.then(Instant::now));
                 overview.put_back();
             }
         });
@@ -482,7 +488,7 @@ impl Overview {
             | gdk::ModifierType::ALT_MASK
             | gdk::ModifierType::SUPER_MASK
             | gdk::ModifierType::META_MASK;
-        let pressed = state.contains(gdk::ModifierType::BUTTON1_MASK);
+        let cut = self.cut.take().is_some_and(|at| at.elapsed() < CUT);
         let shown = self.shown();
         let current = self.current(&shown);
         let digit = key
@@ -505,7 +511,7 @@ impl Overview {
             gdk::Key::Up => self.climb(-1),
             gdk::Key::Down => self.climb(1),
             _ if self.passed(key, code, state) => {}
-            gdk::Key::Escape if self.moving.get() || pressed => self.put_back(),
+            gdk::Key::Escape if self.moving.get() || cut => self.put_back(),
             gdk::Key::Escape if !self.filter.borrow().is_empty() => {
                 self.filter.borrow_mut().clear();
                 self.mark();
