@@ -3,7 +3,7 @@ use std::rc::Rc;
 
 use desktop_shared::chord::{self, Heard};
 use desktop_shared::search::Search;
-use desktop_shared::{events, scale};
+use desktop_shared::{Sizes, events};
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib, pango};
@@ -16,10 +16,10 @@ use crate::board::{Board, spoken};
 use crate::change::{self, Kept};
 use crate::groups;
 
-const MARGIN: i32 = 48;
 const LIST: i32 = 560;
+const BESIDE: i32 = 200;
+const BOARD: i32 = 500;
 const BAR: i32 = 12;
-const BOARD: i32 = 536;
 const GAP: i32 = 32;
 const TOP: i32 = 84;
 const NAME: i32 = 32;
@@ -105,10 +105,41 @@ fn header(group: usize) -> gtk::ListBoxRow {
     row
 }
 
-fn width(sway: &mut Sway) -> i32 {
+fn size(sway: &mut Sway) -> (i32, i32) {
     let outputs = sway.outputs().unwrap_or_default();
     let output = outputs.iter().find(|output| output.focused);
-    output.map_or(0, |output| output.rect.width)
+    output.map_or((1280, 720), |output| {
+        (output.rect.width, output.rect.height)
+    })
+}
+
+fn beside(board: &Board, words: [&gtk::Label; 3], free: i32) -> gtk::Box {
+    let side = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    side.set_valign(gtk::Align::Start);
+    side.set_margin_top(TOP);
+    side.set_margin_start(GAP.max(free / 2));
+    side.append(&board.root);
+    for (each, most) in words.into_iter().zip([TITLE, TEXT, TEXT]) {
+        each.set_wrap(true);
+        each.set_wrap_mode(pango::WrapMode::WordChar);
+        each.set_max_width_chars(most);
+        side.append(each);
+    }
+    side
+}
+
+fn below([name, command, locked]: [&gtk::Label; 3]) -> gtk::Box {
+    let side = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    side.add_css_class("below");
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    for each in [name, command, locked] {
+        each.set_ellipsize(pango::EllipsizeMode::End);
+    }
+    line.append(name);
+    line.append(command);
+    side.append(&line);
+    side.append(locked);
+    side
 }
 
 fn left(event: &Event) -> bool {
@@ -143,6 +174,11 @@ impl Sheet {
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Keys", &[])));
         look::layer(&window, Layer::Overlay, None);
+        let (across, high) = size(&mut sway);
+        let sizes = Sizes::on(high);
+        let room = across - 2 * sizes.margin - BAR;
+        let free = room - sizes.text(LIST) - GAP;
+        let narrow = free < sizes.text(BESIDE);
         let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         root.add_css_class("sheet");
         root.set_vexpand(true);
@@ -159,7 +195,7 @@ impl Sheet {
         count.set_xalign(1.0);
         top.append(&count);
         left.append(&top);
-        let wide = (f64::from(LIST) * scale()) as i32;
+        let wide = if narrow { room } else { sizes.text(LIST) };
         let list = gtk::ListBox::new();
         list.add_css_class("keys");
         list.set_halign(gtk::Align::Start);
@@ -194,28 +230,27 @@ impl Sheet {
         scrolled.set_size_request(wide + BAR, -1);
         left.append(&scrolled);
         root.append(&left);
-        let side = gtk::Box::new(gtk::Orientation::Vertical, 16);
-        side.set_valign(gtk::Align::Start);
-        side.set_margin_top(TOP);
-        let free = width(&mut sway) - MARGIN - wide - BAR;
-        let board = Board::build();
-        board.root.set_visible(free >= BOARD + 2 * GAP);
-        side.set_margin_start(GAP.max((free - BOARD) / 2));
-        side.append(&board.root);
-        let name = label("", "title");
-        name.set_wrap(true);
+        let board = Board::build(sizes);
+        let free = room + sizes.margin - wide - Board::wide(sizes);
+        let shown = free >= 2 * GAP && high >= sizes.text(BOARD);
+        board.root.set_visible(shown);
+        let name = label("", if narrow { "name" } else { "title" });
         let command = label("", "code");
-        command.set_wrap(true);
-        command.set_wrap_mode(pango::WrapMode::WordChar);
         let locked = label("", "hint");
-        for (each, most) in [(&name, TITLE), (&command, TEXT), (&locked, TEXT)] {
+        let words = [&name, &command, &locked];
+        for each in words {
             each.set_xalign(0.0);
-            each.set_max_width_chars(most);
-            side.append(each);
         }
-        root.append(&side);
         let whole = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        if sizes.tight {
+            whole.add_css_class("tight");
+        }
         whole.append(&root);
+        if narrow {
+            whole.append(&below(words));
+        } else {
+            root.append(&beside(&board, words, free));
+        }
         let hints = Hints::new();
         whole.append(hints.widget());
         window.set_child(Some(&whole));

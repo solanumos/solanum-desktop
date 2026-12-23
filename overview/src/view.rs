@@ -2,7 +2,7 @@ use std::cell::Cell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use desktop_shared::scale;
+use desktop_shared::Sizes;
 use desktop_shared::search::Search;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gio, glib, graphene, pango};
@@ -11,7 +11,6 @@ use solanum_common::words::t;
 
 use crate::desk::{Area, Desk, Space, Win};
 
-const LOW: i32 = 440;
 const SMALL: f64 = 72.0;
 const PART: i32 = 16;
 const NUMBER: i32 = 32;
@@ -56,34 +55,6 @@ impl Names {
             }
         });
         found.clone()
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Sizes {
-    scale: f64,
-    tight: bool,
-    margin: i32,
-    gap: i32,
-    air: i32,
-}
-
-impl Sizes {
-    fn on(high: i32) -> Sizes {
-        let scale = scale();
-        let tight = f64::from(high) < f64::from(LOW) * scale;
-        let (margin, gap, air) = if tight { (24, 16, 4) } else { (48, 32, 36) };
-        Sizes {
-            scale,
-            tight,
-            margin,
-            gap,
-            air,
-        }
-    }
-
-    fn text(&self, size: i32) -> i32 {
-        (f64::from(size) * self.scale).round() as i32
     }
 }
 
@@ -278,6 +249,7 @@ impl View {
     ) -> View {
         let screen = desk.screen(output);
         let sizes = Sizes::on(screen.height);
+        let (gap, air) = if sizes.tight { (16, 4) } else { (32, 36) };
         let whole = gtk::Box::new(gtk::Orientation::Vertical, 0);
         let inside = gtk::Box::new(gtk::Orientation::Vertical, PART);
         inside.add_css_class("overview");
@@ -320,7 +292,7 @@ impl View {
         hints.set_height_request(tall(hints, screen.width));
         let ratio = ratio(screen);
         let room = screen.width - 2 * sizes.margin;
-        let mut taken = tall(&whole, screen.width) + sizes.air;
+        let mut taken = tall(&whole, screen.width) + air;
         let shelf = view.shelve(desk, names, room, heard);
         if let Some(shelf) = &shelf {
             content.append(shelf);
@@ -329,11 +301,20 @@ impl View {
         let caption = SPACE + NUMBER.max(tall(&view.heading, -1));
         let count = desk.spaces.len() as i32 + 1;
         let room = (room, screen.height - taken);
-        let (columns, width) = fit(count, room, sizes.gap, caption, ratio);
+        let (columns, width) = fit(count, room, gap, caption, ratio);
         let height = (f64::from(width) / ratio).round() as i32;
         view.columns = columns as usize;
-        let rows = view.rows(desk, (width, height), caption, names, heard);
-        let grid = gtk::Box::new(gtk::Orientation::Vertical, sizes.gap);
+        let cells = view.cells(desk, (width, height), caption, names, heard);
+        let rows = cells.chunks(view.columns).map(|cells| {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, gap);
+            row.set_halign(gtk::Align::Center);
+            for cell in cells {
+                row.append(cell);
+            }
+            row
+        });
+        let rows: Vec<gtk::Box> = rows.collect();
+        let grid = gtk::Box::new(gtk::Orientation::Vertical, gap);
         grid.set_vexpand(true);
         grid.set_valign(gtk::Align::Center);
         for row in &rows {
@@ -377,7 +358,7 @@ impl View {
         info
     }
 
-    fn rows(
+    fn cells(
         &mut self,
         desk: &Desk,
         size: (i32, i32),
@@ -397,16 +378,6 @@ impl View {
             .collect();
         cells.push(self.fresh(Target::Number(fresh.unwrap_or(1)), size, caption, heard));
         cells
-            .chunks(self.columns)
-            .map(|cells| {
-                let row = gtk::Box::new(gtk::Orientation::Horizontal, self.sizes.gap);
-                row.set_halign(gtk::Align::Center);
-                for cell in cells {
-                    row.append(cell);
-                }
-                row
-            })
-            .collect()
     }
 
     fn shelve(

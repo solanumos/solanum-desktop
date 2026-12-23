@@ -1,7 +1,9 @@
+use desktop_shared::Sizes;
 use solanum_common::look::gtk;
 use solanum_common::look::gtk::prelude::*;
 
-const UNIT: f32 = 32.0;
+const UNIT: i32 = 32;
+const UNITS: i32 = 15;
 const GAP: i32 = 4;
 const ROWS: [&str; 6] = [
     "Esc:1.5 F1 F2 F3 F4 F5 F6 F7 F8 F9 F10 F11 F12 Print=Prt:1.5",
@@ -70,7 +72,12 @@ pub struct Board {
 }
 
 impl Board {
-    pub fn build() -> Board {
+    pub fn wide(sizes: Sizes) -> i32 {
+        UNITS * (sizes.text(UNIT) + GAP) - GAP
+    }
+
+    pub fn build(sizes: Sizes) -> Board {
+        let unit = sizes.text(UNIT);
         let root = gtk::Box::new(gtk::Orientation::Vertical, GAP);
         root.add_css_class("board");
         root.set_halign(gtk::Align::Start);
@@ -78,9 +85,8 @@ impl Board {
         for keys in ROWS {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
             for token in keys.split(' ') {
-                let (key, wide) = token.rsplit_once(':').map_or((token, 1.0), |(key, wide)| {
-                    (key, wide.parse().unwrap_or(1.0))
-                });
+                let (key, wide) = token.rsplit_once(':').unwrap_or((token, "1"));
+                let wide = wide.parse().unwrap_or(1.0) * f64::from(unit + GAP);
                 let (id, text) = key
                     .split_once('=')
                     .filter(|(id, _)| !id.is_empty())
@@ -88,7 +94,7 @@ impl Board {
                 let cap = gtk::Label::new(Some(text));
                 cap.add_css_class("key");
                 cap.add_css_class("cap");
-                cap.set_size_request((wide * (UNIT + GAP as f32)) as i32 - GAP, UNIT as i32);
+                cap.set_size_request(wide as i32 - GAP, unit);
                 row.append(&cap);
                 caps.push((id, cap));
             }
