@@ -545,14 +545,15 @@ impl View {
         }
         self.heading.set_text(heading);
         self.detail.set_text(detail);
-        let esc = if self.root.has_css_class("carrying") {
+        let carrying = self.root.has_css_class("carrying");
+        let esc = if carrying {
             "cancel"
         } else if filter.is_empty() {
             "close"
         } else {
             "clear"
         };
-        self.tell(chosen.is_some(), esc);
+        self.tell(chosen.is_some() && !carrying, esc);
         let found = self.boxes.iter().find(|each| Some(each.id) == chosen);
         self.seen.set(found.map(|each| &each.around));
         if let Some(found) = found {
@@ -620,7 +621,7 @@ impl View {
         carried.set_size_request(wide, -1);
         self.air.put(&carried, 0.0, 0.0);
         self.root.add_css_class("carrying");
-        self.tell(true, "cancel");
+        self.tell(false, "cancel");
         for each in &self.boxes {
             set(&each.button, "lifted", each.id == id);
         }
