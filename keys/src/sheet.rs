@@ -113,6 +113,46 @@ fn size(sway: &mut Sway) -> (i32, i32) {
     })
 }
 
+fn edges(list: &gtk::ListBox, scrolled: &gtk::ScrolledWindow) -> gtk::DrawingArea {
+    let edges = gtk::DrawingArea::new();
+    edges.add_css_class("edges");
+    edges.set_can_target(false);
+    edges.set_margin_end(BAR);
+    let along = scrolled.vadjustment();
+    let list = list.downgrade();
+    let place = along.clone();
+    edges.set_draw_func(move |edges, picture, wide, high| {
+        let Some(list) = list.upgrade() else {
+            return;
+        };
+        let (top, foot) = (place.value(), place.value() + f64::from(high));
+        let row = |at: f64| {
+            let row = list.row_at_y(at as i32)?;
+            let bounds = row.compute_bounds(&list)?;
+            let from = f64::from(bounds.y());
+            Some((from, from + f64::from(bounds.height())))
+        };
+        let colour = edges.color();
+        picture.set_source_color(&colour);
+        if let Some((_, end)) = row(top).filter(|(from, _)| *from < top) {
+            picture.rectangle(0.0, 0.0, f64::from(wide), end - top);
+        }
+        if let Some((from, _)) = row(foot - 1.0).filter(|(_, end)| *end > foot) {
+            picture.rectangle(0.0, from - top, f64::from(wide), foot - from);
+        }
+        let _ = picture.fill();
+    });
+    let weak = edges.downgrade();
+    let redraw = move |_: &gtk::Adjustment| {
+        if let Some(edges) = weak.upgrade() {
+            edges.queue_draw();
+        }
+    };
+    along.connect_value_changed(redraw.clone());
+    along.connect_changed(redraw);
+    edges
+}
+
 fn beside(board: &Board, words: [&gtk::Label; 3], free: i32) -> gtk::Box {
     let side = gtk::Box::new(gtk::Orientation::Vertical, 16);
     side.set_valign(gtk::Align::Start);
@@ -228,7 +268,10 @@ impl Sheet {
             .overlay_scrolling(false)
             .build();
         scrolled.set_size_request(wide + BAR, -1);
-        left.append(&scrolled);
+        let whole = gtk::Overlay::new();
+        whole.set_child(Some(&scrolled));
+        whole.add_overlay(&edges(&list, &scrolled));
+        left.append(&whole);
         root.append(&left);
         let board = Board::build(sizes);
         let free = room + sizes.margin - wide - Board::wide(sizes);

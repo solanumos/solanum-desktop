@@ -40,6 +40,10 @@ box.below {
   box-shadow: none;
 }
 
+.sheet .edges {
+  color: var(--paper);
+}
+
 list.keys {
   padding-bottom: 16px;
   background-color: transparent;
