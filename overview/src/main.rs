@@ -35,11 +35,18 @@ fn order(desk: &Desk) -> Vec<&Win> {
     let mut all = Vec::new();
     for space in &desk.spaces {
         let mut windows: Vec<&Win> = space.windows.iter().collect();
-        windows.sort_by_key(|win| (win.area.y, win.area.x));
+        windows.sort_by_key(|win| (win.area.y, win.area.x * onward() as i32));
         all.extend(windows);
     }
     all.extend(&desk.hidden);
     all
+}
+
+fn onward() -> isize {
+    match gtk::Widget::default_direction() {
+        gtk::TextDirection::Rtl => -1,
+        _ => 1,
+    }
 }
 
 struct Overview {
@@ -483,8 +490,10 @@ impl Overview {
                     self.send(id, &Target::Number(number));
                 }
             }
-            gdk::Key::Left | gdk::Key::ISO_Left_Tab => self.step(-1),
-            gdk::Key::Right | gdk::Key::Tab => self.step(1),
+            gdk::Key::Left => self.step(-onward()),
+            gdk::Key::Right => self.step(onward()),
+            gdk::Key::ISO_Left_Tab => self.step(-1),
+            gdk::Key::Tab => self.step(1),
             gdk::Key::Home => self.step(isize::MIN),
             gdk::Key::End => self.step(isize::MAX),
             gdk::Key::Up => self.climb(-1),
@@ -537,8 +546,8 @@ impl Overview {
         let words: Vec<&str> = command.split_whitespace().collect();
         let marked = self.current(&self.shown());
         match (&words[..], aimed(command), marked) {
-            (["focus", "left"], ..) => self.step(-1),
-            (["focus", "right"], ..) => self.step(1),
+            (["focus", "left"], ..) => self.step(-onward()),
+            (["focus", "right"], ..) => self.step(onward()),
             (["focus", "up"], ..) => self.climb(-1),
             (["focus", "down"], ..) => self.climb(1),
             (["exec", "solanum-hide" | "solanum-snap", _], _, Some(id)) => {
