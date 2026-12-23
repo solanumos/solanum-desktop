@@ -151,7 +151,7 @@ struct Edges {
 }
 
 fn quote(text: &str) -> String {
-    format!("\"{}\"", text.replace('\\', "\\\\").replace('"', "\\\""))
+    format!("\"{}\"", text.replace('"', r#""'"'""#))
 }
 
 impl Edges {

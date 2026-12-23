@@ -19,15 +19,16 @@ use view::{Act, Heard, Names, Target, View, about};
 
 const ID: &str = "org.solanumos.Overview";
 const DRAG: f64 = 10.0;
+const HERE: &str = "--no-auto-back-and-forth";
 
 fn quote(name: &str) -> String {
-    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+    format!("\"{}\"", name.replace('"', r#""'"'""#))
 }
 
 fn workspace(target: &Target) -> String {
     match target {
-        Target::Number(number) => format!("workspace number {number}"),
-        Target::Name(name) => format!("workspace {}", quote(name)),
+        Target::Number(number) => format!("number {number}"),
+        Target::Name(name) => quote(name),
     }
 }
 
@@ -576,13 +577,13 @@ impl Overview {
     }
 
     fn visit(&self, target: &Target) {
-        self.run(&workspace(target));
+        self.run(&format!("workspace {HERE} {}", workspace(target)));
         self.close();
     }
 
     fn send(self: &Rc<Self>, id: i64, target: &Target) {
         self.run(&format!(
-            "[con_id={id}] move container to {}",
+            "[con_id={id}] move {HERE} container to workspace {}",
             workspace(target)
         ));
         self.chosen.set(Some(id));
