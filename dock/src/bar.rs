@@ -3,7 +3,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use solanum_common::look::gtk::prelude::*;
-use solanum_common::look::gtk::{self, gdk, gio, glib};
+use solanum_common::look::gtk::{self, gdk, gio, glib, pango};
 use solanum_common::look::layer_shell::{Edge as LayerEdge, LayerShell};
 use solanum_common::look::{self, Edge, Layer};
 use solanum_common::words::t;
@@ -15,6 +15,7 @@ use crate::settings::Show;
 
 const WAIT: Duration = Duration::from_millis(400);
 const MARKS: usize = 3;
+const LONGEST: i32 = 32;
 
 pub enum Act {
     Press(String),
@@ -193,6 +194,8 @@ impl Bar {
         whole.add_css_class("whole");
         whole.append(&row);
         let name = gtk::Label::new(None);
+        name.set_ellipsize(pango::EllipsizeMode::End);
+        name.set_max_width_chars(LONGEST);
         let tag = gtk::Box::builder()
             .accessible_role(gtk::AccessibleRole::Tooltip)
             .can_target(false)
