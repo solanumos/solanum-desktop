@@ -60,6 +60,7 @@ struct Overview {
     chosen: Cell<Option<i64>>,
     lifted: Cell<Option<(i64, f64, f64)>>,
     moving: Cell<bool>,
+    held: Cell<(f64, f64)>,
     late: Cell<bool>,
     gone: Cell<bool>,
     taken: OnceCell<Rc<Taken>>,
@@ -91,6 +92,7 @@ impl Overview {
             filter: RefCell::default(),
             lifted: Cell::default(),
             moving: Cell::new(false),
+            held: Cell::default(),
             late: Cell::new(false),
             gone: Cell::new(false),
             taken: OnceCell::new(),
@@ -213,7 +215,10 @@ impl Overview {
                 overview.moving.set(true);
                 gesture.set_state(gtk::EventSequenceState::Claimed);
                 overview.lift(id);
+            } else if overview.held.get() == (dx, dy) {
+                return;
             }
+            overview.held.set((dx, dy));
             let target = overview.target(x + dx, y + dy, Some(id));
             if let Some(view) = overview.view.borrow().as_ref() {
                 view.carry(target.as_ref(), x + dx, y + dy);
