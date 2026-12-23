@@ -98,6 +98,7 @@ impl Board {
                 row.append(&cap);
                 caps.push((id, cap));
             }
+            row.set_direction(gtk::TextDirection::Ltr);
             root.append(&row);
         }
         Board { root, caps }
