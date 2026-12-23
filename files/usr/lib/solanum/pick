@@ -9,8 +9,11 @@ if [[ ${1:-} == --apps ]]; then
   kind=()
   shift
 fi
-exec 4< <(swaymsg -t get_workspaces 2>/dev/null | jq -r '.[] | select(.focused) | "\(.rect.width) \(.rect.height)"')
-exec 5< <(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null)
+exec 4< <(swaymsg -t get_workspaces 2>/dev/null)
+exec 5</dev/null
+if grep -qs text-scaling-factor "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user"; then
+  exec 5< <(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null)
+fi
 
 width="" lines="" tabs="" kept=()
 while (($#)); do
@@ -72,8 +75,15 @@ if ((percent != 100)); then
   }')
 fi
 
-read -r across high <&4 || across=1280 high=720
+IFS= read -r -d "" screen <&4 || true
 exec 4<&- 5<&-
+screen="${screen//[[:space:]]/}"
+screen="${screen%%\"focused\":true*}"
+screen="${screen##*\"rect\":}"
+across=1280 high=720
+if [[ $screen =~ \"width\":([0-9]+),\"height\":([0-9]+) ]]; then
+  across="${BASH_REMATCH[1]}" high="${BASH_REMATCH[2]}"
+fi
 fit=$(((high - 44) / (28 * percent / 100) - 1))
 room=$(((across - 56) * 1000 / (84 * percent)))
 ((lines <= fit)) || lines=$((fit > 0 ? fit : 1))
