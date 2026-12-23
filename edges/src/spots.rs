@@ -36,7 +36,7 @@ impl Corner {
         }
     }
 
-    fn origin(self, area: Rect) -> (i32, i32) {
+    pub fn origin(self, area: Rect) -> (i32, i32) {
         let x = if self.right() {
             area.x + area.width - SQUARE
         } else {

@@ -400,7 +400,7 @@ impl Edges {
             return Ok(());
         }
         let (program, args): (&str, &[&str]) = match action {
-            Action::Desktop => return self.desktop(screen),
+            Action::Desktop => return self.desktop(screen, corner),
             Action::Launcher => ("solanum-launcher", &["apps"]),
             Action::Lock => ("solanum-lock", &[]),
             Action::Notifications => ("/usr/lib/solanum/bar/notifications", &["pick"]),
@@ -409,7 +409,7 @@ impl Edges {
         Ok(run::detach(program, args)?)
     }
 
-    fn desktop(&mut self, output: &str) -> Fallible<()> {
+    fn desktop(&mut self, output: &str, corner: Corner) -> Fallible<()> {
         let tree = self.sway.tree()?;
         let workspaces = self.sway.workspaces()?;
         let Some(here) = workspaces
@@ -418,23 +418,41 @@ impl Edges {
         else {
             return Ok(());
         };
-        let empty = named(&tree, &here.name).is_none_or(|node| children(node).next().is_none());
-        if !empty {
+        let empty =
+            named(&tree, &here.name).is_none_or(|node| children(node).all(|window| window.sticky));
+        let workspace = if empty {
+            let back = self.back.remove(output);
+            let back = workspaces
+                .iter()
+                .find(|each| Some(&each.name) == back.as_ref());
+            match back {
+                Some(back) if back.num >= 0 => format!("number {}", back.num),
+                Some(back) => quote(&back.name),
+                None => return Ok(()),
+            }
+        } else {
             self.back.insert(output.to_string(), here.name.clone());
             let free =
                 (1..).find(|number| workspaces.iter().all(|workspace| workspace.num != *number));
-            let free = free.unwrap_or(1);
-            return self.sway.run(&format!(
-                "focus output {}; workspace number {free}",
-                quote(output)
-            ));
-        }
-        match self.back.remove(output) {
-            Some(back) if workspaces.iter().any(|workspace| workspace.name == back) => {
-                self.sway.run(&format!("workspace {}", quote(&back)))
-            }
-            _ => Ok(()),
-        }
+            format!("number {}", free.unwrap_or(1))
+        };
+        let areas = || {
+            self.screens
+                .iter()
+                .map(|screen| (&screen.name, screen.area))
+        };
+        let Some((_, area)) = areas().find(|(name, _)| *name == output) else {
+            return Ok(());
+        };
+        let left = areas().map(|(_, area)| area.x).min().unwrap_or(0);
+        let top = areas().map(|(_, area)| area.y).min().unwrap_or(0);
+        let (x, y) = corner.origin(area);
+        self.sway.run(&format!(
+            "focus output {}; workspace {workspace}; seat - cursor set {} {}",
+            quote(output),
+            x - left,
+            y - top
+        ))
     }
 
     fn entered(&mut self, place: &Place, x: f64, y: f64) -> Fallible<Act> {
