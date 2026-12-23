@@ -96,41 +96,48 @@ pub enum Kept {
     Late(String),
 }
 
-fn after(folder: &Path) -> Vec<PathBuf> {
-    let Ok(entries) = fs::read_dir(folder) else {
-        return Vec::new();
-    };
+fn others(folder: &Path) -> Vec<(PathBuf, String)> {
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
     entries
-        .flatten()
-        .filter(|entry| {
-            let name = entry.file_name();
-            let conf = Path::new(&name)
-                .extension()
-                .is_some_and(|end| end == "conf");
-            conf && name.as_encoded_bytes() > b"keys.conf".as_slice()
+        .filter(|entry| entry.file_name() != "keys.conf")
+        .filter(|entry| entry.path().extension().is_some_and(|end| end == "conf"))
+        .filter_map(|entry| {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            Some((fs::canonicalize(entry.path()).ok()?, name))
         })
-        .filter_map(|entry| fs::canonicalize(entry.path()).ok())
         .collect()
 }
 
+fn bound<'a>(line: &'a str, said: &'a str) -> Option<(&'a str, &'a str)> {
+    let kinds = |word: &&str| matches!(*word, "bindsym" | "bindcode");
+    if let Some((before, after)) = line.split_once(" - Bound ") {
+        let kind = before.rsplit(' ').next().filter(kinds)?;
+        return Some((kind, after.split_once(" to command `")?.0));
+    }
+    let (_, after) = line.split_once("Overwriting binding '")?;
+    let kind = said.split_whitespace().find(kinds)?;
+    Some((kind, after.split_once("' for device '")?.0))
+}
+
 fn written(binding: &Binding) -> Option<Written> {
+    let folder = paths::yours("sway");
+    let file = folder.join("keys.conf");
+    let fresh = fs::create_dir_all(&folder).is_ok() && fs::File::create_new(&file).is_ok();
+    let mine = fs::canonicalize(&file).ok();
+    let others = others(&folder);
     let config = format!("{}/desktop/config", paths::SHARE);
     let output = Limit::secs(10)
         .most(16 << 20)
         .env("WLR_BACKENDS", "headless")
         .env("WLR_LIBINPUT_NO_DEVICES", "1")
-        .capture("sway", &["-C", "-d", "-c", &config])
-        .ok()?;
+        .capture("sway", &["-C", "-d", "-c", &config]);
+    if fresh && fs::metadata(&file).is_ok_and(|info| info.len() == 0) {
+        let _ = fs::remove_file(&file);
+    }
+    let output = output.ok()?;
     let log = String::from_utf8_lossy(&output.stderr);
     let chord = base(&binding.chord);
     let release = binding.chord.contains(" (release)");
-    let folder = paths::yours("sway");
-    let mine = fs::canonicalize(folder.join("keys.conf")).ok();
-    let later = if mine.is_some() {
-        Vec::new()
-    } else {
-        after(&folder)
-    };
     let mut past = false;
     let mut late = None;
     let mut said = "";
@@ -138,13 +145,10 @@ fn written(binding: &Binding) -> Option<Written> {
     for line in log.lines() {
         if let Some((_, path)) = line.split_once("Loading config from ") {
             let path = Path::new(path);
-            let ours = mine.as_deref() == Some(path);
-            past |= ours;
-            late = None;
-            if !ours && (past || later.iter().any(|each| each == path)) {
-                late = path
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned());
+            if mine.as_deref() == Some(path) {
+                past = true;
+            } else if let Some((_, name)) = others.iter().find(|(each, _)| each == path) {
+                late = past.then(|| name.clone());
             }
             continue;
         }
@@ -152,11 +156,7 @@ fn written(binding: &Binding) -> Option<Written> {
             said = text;
             continue;
         }
-        let Some((before, after)) = line.split_once(" - Bound ") else {
-            continue;
-        };
-        let kind = before.rsplit(' ').next().unwrap_or_default();
-        let Some((keys, _)) = after.split_once(" to command `") else {
+        let Some((kind, keys)) = bound(line, said) else {
             continue;
         };
         let flags = carried(said, kind);
@@ -164,7 +164,7 @@ fn written(binding: &Binding) -> Option<Written> {
         let same = canon(kind, keys) == chord
             && has("--locked") == binding.locked
             && has("--release") == release;
-        if same && matches!(kind, "bindsym" | "bindcode") {
+        if same {
             found = Some(Written {
                 kind: kind.to_string(),
                 keys: keys.to_string(),
