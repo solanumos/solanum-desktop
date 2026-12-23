@@ -139,19 +139,17 @@ fn spread(space: &Space, wide: i32, high: i32) -> Vec<(&Win, Area, bool)> {
         width: (wide - 2 * SPACE).max(0),
         height: (high - 2 * SPACE).max(0),
     };
-    let tiled = match &space.tiles {
-        Some(tiles) => tiles.lay(room, SPACE),
-        None => Vec::new(),
-    };
-    space
-        .windows
-        .iter()
-        .map(|win| {
-            let found = tiled.iter().find(|(id, _)| *id == win.id);
-            match found {
-                Some((_, area)) => (win, *area, false),
-                None => (win, within(win.area, space.screen, room), true),
-            }
+    let tiled = space.tiles.iter().flat_map(|tiles| tiles.lay(room, SPACE));
+    let floating = space.floats.iter().flat_map(|(area, tile)| {
+        let own = within(*area, space.screen, room);
+        tile.lay(own, SPACE)
+    });
+    let tiled = tiled.map(|(id, area)| (id, area, false));
+    let placed = tiled.chain(floating.map(|(id, area)| (id, area, true)));
+    placed
+        .filter_map(|(id, area, floats)| {
+            let win = space.windows.iter().find(|win| win.id == id)?;
+            Some((win, area, floats))
         })
         .collect()
 }

@@ -65,6 +65,7 @@ pub struct Space {
     pub screen: Area,
     pub focused: bool,
     pub tiles: Option<Tile>,
+    pub floats: Vec<(Area, Tile)>,
     pub windows: Vec<Win>,
 }
 
@@ -142,6 +143,10 @@ fn named<'a>(node: &'a Node, name: &str) -> Option<&'a Node> {
     children(node).find_map(|child| named(child, name))
 }
 
+fn full(node: &Node) -> bool {
+    node.fullscreen_mode.unwrap_or(0) != 0
+}
+
 fn tile(node: &Node) -> Option<Tile> {
     if node.pid.is_some() {
         return Some(Tile::Win(node.id));
@@ -155,7 +160,6 @@ fn tile(node: &Node) -> Option<Tile> {
             node.rect.width
         }
     };
-    let full = |node: &Node| node.fullscreen_mode.unwrap_or(0) != 0;
     let taken: i32 = node.nodes.iter().filter(|each| !full(each)).map(long).sum();
     let least = long(node) / (2 * node.nodes.len().max(1) as i32);
     let share = |each: &Node| match (even, full(each)) {
@@ -205,12 +209,27 @@ fn inside(node: Option<&Node>) -> Vec<Win> {
     found.into_iter().map(win).collect()
 }
 
-fn laid(node: Option<&Node>, tiles: Option<&Tile>) -> Vec<Win> {
+fn float(node: &Node, screen: &ipc::Rect) -> Option<(Area, Tile)> {
+    let tile = tile(node)?;
+    if !full(node) {
+        return Some((area(&node.rect), tile));
+    }
+    let screen = area(screen);
+    let middle = Area {
+        x: screen.x + screen.width / 5,
+        y: screen.y + screen.height / 5,
+        width: screen.width * 3 / 5,
+        height: screen.height * 3 / 5,
+    };
+    Some((middle, tile))
+}
+
+fn laid(node: Option<&Node>, tiles: Option<&Tile>, floats: &[(Area, Tile)]) -> Vec<Win> {
     let mut windows = inside(node);
-    let placed = node
-        .zip(tiles)
-        .map(|(node, tiles)| tiles.lay(area(&node.rect), 0));
-    for (id, area) in placed.into_iter().flatten() {
+    let tiled = node.zip(tiles);
+    let tiled = tiled.map(|(node, tiles)| tiles.lay(area(&node.rect), 0));
+    let floating = floats.iter().flat_map(|(area, tile)| tile.lay(*area, 0));
+    for (id, area) in tiled.into_iter().flatten().chain(floating) {
         if let Some(win) = windows.iter_mut().find(|win| win.id == id) {
             win.area = area;
         }
@@ -231,9 +250,15 @@ pub fn read(sway: &mut Sway) -> Fallible<Desk> {
         .map(|workspace| {
             let node = named(&tree, &workspace.name);
             let tiles = node.and_then(tile);
+            let floats = node.map(|node| {
+                let each = node.floating_nodes.iter();
+                each.filter_map(|each| float(each, &node.rect)).collect()
+            });
+            let floats: Vec<(Area, Tile)> = floats.unwrap_or_default();
             Space {
-                windows: laid(node, tiles.as_ref()),
+                windows: laid(node, tiles.as_ref(), &floats),
                 tiles,
+                floats,
                 screen: screens.get(&workspace.output).copied().unwrap_or_default(),
                 number: (workspace.num >= 0).then_some(workspace.num),
                 name: workspace.name,
