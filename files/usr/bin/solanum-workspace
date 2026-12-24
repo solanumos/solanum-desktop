@@ -6,6 +6,14 @@ usage() {
   exit 1
 }
 
+wraps() {
+  [[ ! -e $HOME/.config/solanum/sway/workspaces-no-wrap.conf && ! -e /etc/solanum/sway/workspaces-no-wrap.conf ]]
+}
+
+if [[ ${1:-} =~ ^(next|prev)$ ]] && wraps; then
+  exec swaymsg -q "workspace $1_on_output"
+fi
+
 screens="$(swaymsg -t get_outputs | jq -r '[.[] | select(.active)] | sort_by(.rect.x, .rect.y) | .[].name')"
 here="$(swaymsg -t get_workspaces | jq -r '.[] | select(.focused) | .output')"
 own() {
