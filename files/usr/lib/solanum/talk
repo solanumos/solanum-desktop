@@ -1,0 +1,51 @@
+#!/usr/bin/env bash
+set -uo pipefail
+trap 'trap "" TERM; kill 0' EXIT
+
+mute() {
+  wpctl set-mute @DEFAULT_AUDIO_SOURCE@ "$1" 2>/dev/null
+}
+
+keys() {
+  swaymsg -m -t subscribe '["binding", "workspace"]' | grep --line-buffered -oE '"(command|change)": ?"(nop talk|nop quiet|reload)"'
+  echo gone
+}
+
+repeats() {
+  swaymsg -t get_inputs | jq -r '
+    [.[] | select(.type == "keyboard" and .repeat_delay != null)]
+    | if any(.[]; .repeat_rate == 0) then empty
+      else ([.[] | .repeat_delay, 1000 / .repeat_rate] | max // 600) / 1000 + 0.25 end'
+}
+
+microphones() {
+  while :; do
+    pw-metadata -m 0 default.audio.source 2>/dev/null | grep --line-buffered -oF default.audio.source
+    sleep 5
+  done
+}
+
+open=no
+wait=()
+mute 1
+while :; do
+  read -r "${wait[@]}" word || word='"nop quiet"'
+  case "$word" in
+    *'"nop talk"')
+      if [[ $open == no ]]; then
+        mute 0
+        open=yes
+        most="$(repeats)"
+        [[ -z $most ]] || wait=(-t "$most")
+      fi
+      ;;
+    *'"nop quiet"')
+      mute 1
+      open=no
+      wait=()
+      ;;
+    default.audio.source) [[ $open == yes ]] || mute 1 ;;
+    *) break ;;
+  esac
+done < <(keys & microphones)
+[[ $open == no ]] || mute 1

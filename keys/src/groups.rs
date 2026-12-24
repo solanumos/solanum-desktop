@@ -12,6 +12,8 @@ const KINDS: [(&str, &[&str]); 6] = [
             "playerctl",
             "brightness",
             "wpctl",
+            "nop talk",
+            "nop quiet",
             "suspend",
             "xf86",
         ],
