@@ -537,7 +537,7 @@ impl Sheet {
                 Heard::Bare => self
                     .locked
                     .set_text(&t("Hold Super, Ctrl or Alt with it", &[])),
-                Heard::Chord(chord) => self.take(at, &chord),
+                Heard::Chord(chord) => self.take(at, &chord, code),
             }
             return glib::Propagation::Stop;
         }
@@ -639,17 +639,20 @@ impl Sheet {
         self.tell();
     }
 
-    fn take(&self, at: usize, chord: &str) {
+    fn take(&self, at: usize, chord: &str, code: u32) {
         self.board.show(chord);
         let binding = &self.items[at].binding;
-        if chord::base(&binding.chord) == chord {
+        let by_code = chord::by_code(chord, code);
+        let same = |bound: &str| {
+            let bound = chord::base(bound);
+            bound == chord || by_code.as_deref() == Some(bound)
+        };
+        if same(&binding.chord) {
             self.stop();
             return;
         }
         let clash = self.items.iter().enumerate().find(|(each, item)| {
-            *each != at
-                && item.binding.locked == binding.locked
-                && chord::base(&item.binding.chord) == chord
+            *each != at && item.binding.locked == binding.locked && same(&item.binding.chord)
         });
         if let Some((_, item)) = clash {
             self.locked.set_text(&t(

@@ -1,7 +1,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
 
-use desktop_shared::chord::{Heard, heard};
+use desktop_shared::chord::{Heard, by_code, heard};
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib};
 use solanum_common::sway::{self, Binding};
@@ -44,15 +44,6 @@ pub fn aimed(command: &str) -> Option<&str> {
     }
     let first = command.split_whitespace().next()?;
     ACTS.contains(&first).then_some(command)
-}
-
-fn printed(code: u32) -> Option<String> {
-    match code {
-        10..=18 => Some((code - 9).to_string()),
-        19 => Some(String::from("0")),
-        49 => Some(String::from("`")),
-        _ => None,
-    }
 }
 
 impl Taken {
@@ -131,10 +122,8 @@ impl Taken {
     }
 
     fn bound(&self, chord: &str, code: u32, when: &str) -> Option<String> {
-        self.command(&format!("{chord}{when}")).or_else(|| {
-            let (held, _) = chord.rsplit_once('+')?;
-            self.command(&format!("{held}+{}{when}", printed(code)?))
-        })
+        self.command(&format!("{chord}{when}"))
+            .or_else(|| self.command(&format!("{}{when}", by_code(chord, code)?)))
     }
 
     fn release(&self, code: u32) {
