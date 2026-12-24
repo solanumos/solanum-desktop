@@ -162,6 +162,12 @@ struct Edges {
     count: usize,
 }
 
+fn lid() {
+    if let Err(error) = run::detach("solanum-lid", &["screens"]) {
+        log::warn(format_args!("solanum-lid can't run: {error}"));
+    }
+}
+
 fn quote(text: &str) -> String {
     format!("\"{}\"", text.replace('"', r#""'"'""#))
 }
@@ -230,6 +236,9 @@ impl Edges {
         });
         if !relevant && !placed {
             return Ok(false);
+        }
+        if events.iter().any(|event| matches!(event, Event::Output(_))) {
+            lid();
         }
         let tree = self.sway.tree()?;
         self.keys_back(&tree)?;
@@ -592,6 +601,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    lid();
     let edges = Rc::new(RefCell::new(edges));
     loop {
         if let Err(error) = pixels::layers("solanum-edges", Loop(Rc::clone(&edges))) {
