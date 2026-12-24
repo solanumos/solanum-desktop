@@ -1,19 +1,21 @@
 mod apps;
 mod bar;
 mod desk;
-mod events;
+mod middle;
 mod settings;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::rc::Rc;
 
+use desktop_shared::apps::Entries;
+use desktop_shared::events;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib};
 use solanum_common::sway::Sway;
 use solanum_common::{log, look, run};
 
-use apps::{App, Entries};
+use apps::App;
 use bar::{Act, Bar, Heard};
 use settings::{Settings, Show};
 
@@ -26,6 +28,7 @@ struct Dock {
     entries: RefCell<Entries>,
     apps: RefCell<Vec<App>>,
     last: RefCell<HashMap<String, i64>>,
+    screens: RefCell<Vec<(gdk::Monitor, glib::GString)>>,
     bars: RefCell<Vec<Rc<Bar>>>,
 }
 
@@ -64,7 +67,9 @@ impl Dock {
         };
         if app.windows.is_empty() {
             if let (Act::Press(_), Some(entry)) = (act, &app.entry) {
-                if let Err(error) = run::detach("gtk-launch", &[&entry.id]) {
+                let mut words = desktop_renderer::without().to_vec();
+                words.extend(["gtk-launch", &entry.id]);
+                if let Err(error) = run::detach(words[0], &words[1..]) {
                     log::warn(format_args!("{} couldn't start: {error}", entry.id));
                 }
             }
@@ -88,26 +93,45 @@ impl Dock {
     }
 
     fn place(self: &Rc<Self>) {
-        for bar in self.bars.take() {
-            bar.close();
-        }
         let Some(display) = gdk::Display::default() else {
             return;
         };
+        let monitors = display.monitors();
+        let screens: Vec<_> = monitors
+            .iter::<gdk::Monitor>()
+            .flatten()
+            .filter_map(|monitor| monitor.connector().map(|output| (monitor, output)))
+            .collect();
+        if *self.screens.borrow() == screens {
+            return self.refresh();
+        }
+        let mut old: Vec<_> = self
+            .screens
+            .take()
+            .into_iter()
+            .zip(self.bars.take())
+            .collect();
         let mut bars = Vec::new();
-        for monitor in display.monitors().iter::<gdk::Monitor>().flatten() {
-            let Some(output) = monitor.connector() else {
+        for screen in &screens {
+            if let Some(at) = old.iter().position(|(before, _)| before == screen) {
+                bars.push(old.remove(at).1);
                 continue;
-            };
+            }
             let weak = Rc::downgrade(self);
             let heard: Heard = Rc::new(move |act| {
                 if let Some(dock) = weak.upgrade() {
                     dock.act(&act);
                 }
             });
+            let (monitor, output) = screen;
             let show = self.settings.show;
-            bars.push(Bar::new(&self.app, &monitor, output.into(), show, heard));
+            let output = output.to_string();
+            bars.push(Bar::new(&self.app, monitor, output, show, heard));
         }
+        for (_, bar) in old {
+            bar.close();
+        }
+        *self.screens.borrow_mut() = screens;
         *self.bars.borrow_mut() = bars;
         self.refresh();
     }
@@ -131,10 +155,12 @@ fn begin(app: &gtk::Application, sway: Sway, settings: Settings) {
         entries: RefCell::default(),
         apps: RefCell::default(),
         last: RefCell::default(),
+        screens: RefCell::default(),
         bars: RefCell::default(),
     });
     let (kept, quit) = (Rc::clone(&dock), app.clone());
-    let heard = events::follow(&dock.sway.borrow(), move |gone| {
+    let wanted = events::more_than_a_title;
+    let heard = events::follow(&dock.sway.borrow(), &events::DESK, wanted, move |gone| {
         if gone {
             quit.quit();
         } else {
@@ -177,6 +203,7 @@ fn main() -> glib::ExitCode {
             return glib::ExitCode::FAILURE;
         }
     };
+    desktop_renderer::choose();
     let app = gtk::Application::builder().application_id(ID).build();
     look::start(&app, "dock");
     let waiting = RefCell::new(Some((sway, settings)));

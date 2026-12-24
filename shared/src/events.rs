@@ -7,16 +7,26 @@ use solanum_common::look::gtk::glib;
 use solanum_common::sway::ipc::WindowChange;
 use solanum_common::sway::{Event, EventType, Fallible, Sway};
 
-pub fn follow(sway: &Sway, heard: impl Fn(bool) + 'static) -> Fallible<()> {
-    let events = sway.events(&[EventType::Window, EventType::Workspace, EventType::Output])?;
+pub const DESK: [EventType; 3] = [EventType::Window, EventType::Workspace, EventType::Output];
+
+pub fn more_than_a_title(event: &Event) -> bool {
+    !matches!(event, Event::Window(window) if window.change == WindowChange::Title)
+}
+
+pub fn follow(
+    sway: &Sway,
+    kinds: &[EventType],
+    wanted: impl Fn(&Event) -> bool + Send + 'static,
+    heard: impl Fn(bool) + 'static,
+) -> Fallible<()> {
+    let events = sway.events(kinds)?;
     let (reader, mut writer) = UnixStream::pair()?;
     reader.set_nonblocking(true)?;
     thread::Builder::new()
-        .name(String::from("dock-events"))
+        .name(String::from("follow-sway"))
         .spawn(move || {
             for event in events {
-                let title = matches!(&event, Event::Window(window) if matches!(window.change, WindowChange::Title));
-                if !title && writer.write_all(&[1]).is_err() {
+                if wanted(&event) && writer.write_all(&[1]).is_err() {
                     return;
                 }
             }

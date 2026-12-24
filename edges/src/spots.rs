@@ -36,7 +36,7 @@ impl Corner {
         }
     }
 
-    fn origin(self, area: Rect) -> (i32, i32) {
+    pub fn origin(self, area: Rect) -> (i32, i32) {
         let x = if self.right() {
             area.x + area.width - SQUARE
         } else {
@@ -86,8 +86,15 @@ impl Corner {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Part {
+    Whole,
+    First(i32),
+    Last(i32),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Spot {
-    Strip(Edge),
+    Strip(Edge, Part),
     Corner(Corner),
 }
 
@@ -95,10 +102,21 @@ impl Spot {
     pub fn surface(self) -> Surface {
         let surface = Surface::new(Layer::Overlay).exclusive(-1);
         match self {
-            Spot::Strip(edge @ (Edge::Top | Edge::Bottom)) => {
-                surface.edges(&[edge, Edge::Left, Edge::Right]).size(0, 1)
+            Spot::Strip(edge, part) => {
+                let (first, last) = match flat(edge) {
+                    true => (Edge::Left, Edge::Right),
+                    false => (Edge::Top, Edge::Bottom),
+                };
+                let (surface, length) = match part {
+                    Part::Whole => (surface.edges(&[edge, first, last]), 0),
+                    Part::First(length) => (surface.edges(&[edge, first]), length as u32),
+                    Part::Last(length) => (surface.edges(&[edge, last]), length as u32),
+                };
+                match flat(edge) {
+                    true => surface.size(length, 1),
+                    false => surface.size(1, length),
+                }
             }
-            Spot::Strip(edge) => surface.edges(&[edge, Edge::Top, Edge::Bottom]).size(1, 0),
             Spot::Corner(corner) => surface
                 .edges(&corner.edges())
                 .size(SQUARE as u32, SQUARE as u32),
@@ -106,20 +124,36 @@ impl Spot {
     }
 
     pub fn origin(self, area: Rect) -> (i32, i32) {
-        match self {
-            Spot::Strip(Edge::Bottom) => (area.x, area.y + area.height - 1),
-            Spot::Strip(Edge::Right) => (area.x + area.width - 1, area.y),
-            Spot::Strip(_) => (area.x, area.y),
-            Spot::Corner(corner) => corner.origin(area),
+        let (edge, part) = match self {
+            Spot::Strip(edge, part) => (edge, part),
+            Spot::Corner(corner) => return corner.origin(area),
+        };
+        let skipped = match part {
+            Part::Last(length) => long(edge, area) - length,
+            Part::Whole | Part::First(_) => 0,
+        };
+        match edge {
+            Edge::Top => (area.x + skipped, area.y),
+            Edge::Bottom => (area.x + skipped, area.y + area.height - 1),
+            Edge::Left => (area.x, area.y + skipped),
+            Edge::Right => (area.x + area.width - 1, area.y + skipped),
         }
     }
 
     pub fn edges(self) -> Vec<Edge> {
         match self {
-            Spot::Strip(edge) => vec![edge],
+            Spot::Strip(edge, _) => vec![edge],
             Spot::Corner(corner) => corner.edges().to_vec(),
         }
     }
+}
+
+fn flat(edge: Edge) -> bool {
+    matches!(edge, Edge::Top | Edge::Bottom)
+}
+
+fn long(edge: Edge, area: Rect) -> i32 {
+    if flat(edge) { area.width } else { area.height }
 }
 
 pub fn past(edge: Edge, frame: Rect, area: Rect) -> i32 {
@@ -155,21 +189,30 @@ fn beyond(edge: Edge, area: Rect, x: i32, y: i32) -> (i32, i32) {
     }
 }
 
-pub fn outer(edge: Edge, screen: &Screen, screens: &[Screen], x: i32, y: i32) -> bool {
-    !elsewhere(screen, screens, beyond(edge, screen.area, x, y))
+fn parts(edge: Edge, screen: &Screen, screens: &[Screen]) -> Vec<Part> {
+    let area = screen.area;
+    let length = long(edge, area);
+    let outer = |at: &i32| {
+        let point = beyond(edge, area, area.x + at, area.y + at);
+        !elsewhere(screen, screens, point)
+    };
+    let first = (0..length).take_while(outer).count() as i32;
+    if first == length {
+        return vec![Part::Whole];
+    }
+    let last = (0..length).rev().take_while(outer).count() as i32;
+    [(first, Part::First(first)), (last, Part::Last(last))]
+        .into_iter()
+        .filter_map(|(length, part)| (length > 0).then_some(part))
+        .collect()
 }
 
 pub fn strips(screen: &Screen, screens: &[Screen]) -> Vec<Spot> {
-    let area = screen.area;
-    let (right, bottom) = (area.x + area.width - 1, area.y + area.height - 1);
-    Edge::ALL
-        .into_iter()
-        .filter(|&edge| {
-            outer(edge, screen, screens, area.x, area.y)
-                || outer(edge, screen, screens, right, bottom)
-        })
-        .map(Spot::Strip)
-        .collect()
+    let parts = |edge| {
+        let parts = parts(edge, screen, screens);
+        parts.into_iter().map(move |part| Spot::Strip(edge, part))
+    };
+    Edge::ALL.into_iter().flat_map(parts).collect()
 }
 
 pub fn corners(screen: &Screen, screens: &[Screen], armed: impl Fn(Corner) -> bool) -> Vec<Spot> {

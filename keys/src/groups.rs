@@ -8,7 +8,7 @@ const KINDS: [(&str, &[&str]); 6] = [
     (
         "Media and hardware",
         &[
-            "swayosd",
+            "solanum-level",
             "playerctl",
             "brightness",
             "wpctl",

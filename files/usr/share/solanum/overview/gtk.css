@@ -2,62 +2,145 @@ window.overlay {
   background-color: var(--paper);
 }
 
+.overview {
+  margin: 48px 0 16px;
+}
+
+.overview box.cells,
+.overview box.info {
+  margin: 0 48px;
+}
+
+.overview box.shelf {
+  margin: 16px 0 32px;
+}
+
+.overview box.shelf scrollbar {
+  padding: 8px 0 0;
+}
+
+window.overlay box.hints {
+  padding: 8px 48px;
+}
+
+.tight .overview {
+  margin: 16px 0 8px;
+}
+
+.tight .overview box.cells,
+.tight .overview box.info {
+  margin: 0 24px;
+}
+
+.tight .overview box.shelf {
+  margin: 0 0 8px;
+}
+
+window.overlay .tight box.hints {
+  padding: 8px 24px;
+}
+
+label.number {
+  min-height: 32px;
+  padding: 0 8px;
+}
+
 .screen {
   background-color: var(--raise);
-  box-shadow: inset 0 0 0 1px var(--line);
 }
 
-.screen.current {
+.screen.aimed {
+  background-color: var(--dim);
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
-.screen.aimed,
-button.fresh.aimed {
-  background-color: var(--line);
-  box-shadow: inset 0 0 0 2px var(--ink);
+label.quiet {
+  color: var(--soft);
+}
+
+label.name {
+  padding: 0 4px;
+  color: var(--soft);
+}
+
+label.name.title {
+  padding: 0 8px;
+}
+
+label.title.large {
+  font-size: 24.75pt;
+}
+
+box.card label.detail {
+  margin: 0 8px;
 }
 
 button.window {
   margin: 0;
-  padding: 2px;
-  border: 1px solid var(--ink);
+  padding: 1px;
+  border: none;
   background-color: var(--paper);
   color: var(--ink);
-  box-shadow: none;
+  box-shadow: inset 0 0 0 1px var(--soft);
   transform: none;
 }
 
 button.window:hover {
-  box-shadow: inset 0 0 0 1px var(--ink);
-  background-color: var(--paper);
+  background-color: var(--dim);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--soft);
+}
+
+button.window:hover label.name {
   color: var(--ink);
 }
 
-button.window.chosen {
+button.window:focus-visible {
+  outline: none;
+}
+
+button.window.floats {
+  box-shadow: inset 0 0 0 1px var(--soft), 0 0 0 4px var(--raise);
+}
+
+window > overlay:not(.carrying) button.window.chosen {
+  box-shadow: inset 0 0 0 2px var(--ink);
+}
+
+window > overlay:not(.carrying) button.window.chosen.floats {
+  box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 4px var(--raise);
+}
+
+window > overlay:not(.carrying) button.window.chosen label.name,
+window > overlay:not(.carrying) button.window.chosen.whole,
+label.carried {
   background-color: var(--ink);
   color: var(--paper);
 }
 
-button.window.dim {
-  opacity: 0.3;
+button.window.dim,
+button.window.lifted {
+  box-shadow: inset 0 0 0 1px var(--line);
 }
 
-button.window.lifted {
+button.window.dim label.name,
+button.window.lifted label.name {
   opacity: 0.5;
 }
 
-button.window image {
-  filter: grayscale(1);
+button.window.dim label.detail,
+button.window.lifted label.detail {
+  opacity: 0;
 }
 
-button.window label.detail {
-  color: inherit;
-  font-size: 12px;
+label.carried {
+  padding: 4px 12px;
+  box-shadow: 0 0 0 4px var(--paper);
 }
 
 button.fresh {
   margin: 0;
-  border: 1px dashed var(--soft);
+  border: 1px solid var(--line);
   background-color: transparent;
   color: var(--soft);
   box-shadow: none;
@@ -70,6 +153,13 @@ button.fresh:hover {
   color: var(--ink);
 }
 
+button.fresh.aimed {
+  border-color: var(--ink);
+  background-color: var(--dim);
+  color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+
 button.fresh > label {
-  font-size: 32px;
+  font-size: 24.75pt;
 }

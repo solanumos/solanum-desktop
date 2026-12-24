@@ -1,8 +1,125 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-picker=(fuzzel --dmenu --log-level=none --log-no-syslog --config "$(/usr/lib/solanum/config desktop fuzzel.ini)" --prompt "${1:-}> " "${@:2}")
+most=20
+title="${1:-}"
+kind=(--dmenu)
+[[ $# -eq 0 ]] || shift
+if [[ ${1:-} == --apps ]]; then
+  kind=()
+  shift
+fi
+exec 4< <(swaymsg -t get_workspaces 2>/dev/null)
+exec 5</dev/null
+if grep -qs text-scaling-factor "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user"; then
+  exec 5< <(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null)
+fi
+
+width="" lines="" kept=()
+while (($#)); do
+  case "$1" in
+  --width=* | --lines=*)
+    name="${1%%=*}"
+    printf -v "${name#--}" %s "${1#*=}"
+    ;;
+  --width | --lines)
+    printf -v "${1:2}" %s "$2"
+    shift
+    ;;
+  *) kept+=("$1") ;;
+  esac
+  shift
+done
+
+rows=()
+if [[ -z $width && $lines != 0 && ${#kind[@]} -gt 0 ]]; then
+  mapfile -t -n $((most + 1)) rows
+fi
+if ((${#rows[@]} > 0 && ${#rows[@]} <= most)); then
+  longest=$((${#title} + 10))
+  for row in "${rows[@]}"; do
+    ((${#row} <= longest)) || longest=${#row}
+  done
+  for width in 40 48 62; do
+    ((longest + 2 > width)) || break
+  done
+  lines="${lines:-${#rows[@]}}"
+fi
+
+ini="$(/usr/lib/solanum/config desktop fuzzel.ini)"
+declare -A own=([lines]=12)
+part=main
+while IFS== read -r name value || [[ -n $name ]]; do
+  name="${name//[[:space:]]/}"
+  value="${value#"${value%%[![:space:]]*}"}"
+  case "$part $name" in
+  *" ["*) part="${name//[][]/}" ;;
+  "main line-height" | "main font") own[$name]="$value" ;;
+  "main width" | "main lines") [[ ! $value =~ ^[0-9]+$ ]] || own[$name]="$value" ;;
+  esac
+done <"$ini"
+letter=120 usual=44 written="${own[font]:=monospace}"
+[[ ${written,,} != *mono* ]] || letter=84 usual=62
+
+columns=""
+if ((letter == 120 && ${#rows[@]} > 2)) && [[ " ${kept[*]-} " == *" --index "* ]]; then
+  columns=yes
+  for row in "${rows[@]}"; do
+    [[ $row == *"  "* && ${#row} -ge 60 ]] || columns=""
+  done
+  [[ -z $columns ]] || width=48
+fi
+
+if [[ ${own[width]:=$usual} == "$usual" ]]; then
+  width=$(((${width:-62} * 84 + letter - 1) / letter))
+else
+  width="${own[width]}"
+fi
+[[ -n $lines && (${own[lines]} == 12 || $lines -le 2) ]] || lines="${own[lines]}"
+
+IFS= read -r text <&5 || true
+[[ $text =~ ^[0-9]+(\.[0-9]+)?$ ]] || text=1
+LC_ALL=C printf -v percent %.0f "${text}e2"
+look=()
+if ((percent != 100)); then
+  mapfile -t look < <(LC_ALL=C awk -v by="$text" -v letters="$written" -v line="${own[line-height]-}" 'BEGIN {
+    if (match(letters, /size=[0-9.]+/)) {
+      size = substr(letters, RSTART + 5, RLENGTH - 5) * by
+      printf "%s%s%.2f%s\n", "-f", substr(letters, 1, RSTART + 4), size, substr(letters, RSTART + RLENGTH)
+    }
+    if (line + 0 > 0) printf "--line-height=%.2f\n", line * by
+  }')
+fi
+
+IFS= read -r -d "" screen <&4 || true
+exec 4<&- 5<&-
+screen="${screen//[[:space:]]/}"
+screen="${screen%%\"focused\":true*}"
+screen="${screen##*\"rect\":}"
+across=1280 high=720
+if [[ $screen =~ \"width\":([0-9]+),\"height\":([0-9]+) ]]; then
+  across="${BASH_REMATCH[1]}" high="${BASH_REMATCH[2]}"
+fi
+fit=$(((high - 44) / (28 * percent / 100) - 1))
+room=$(((across - 56) * 1000 / ((letter == 120 ? 130 : letter) * percent)))
+((lines <= fit)) || lines=$((fit > 0 ? fit : 1))
+((width <= room)) || width=$room
+
+title="${title/#vpn/VPN}"
+search=(--prompt "${title:+${title^}  }")
+[[ -n $title ]] || search+=(--placeholder " Type to search")
+picker=(fuzzel ${kind[@]+"${kind[@]}"} --log-level=none --log-no-syslog --config "$ini" "${search[@]}" --width "$width" --lines "$lines")
+picker+=(${look[@]+"${look[@]}"} ${kept[@]+"${kept[@]}"})
 if [[ -x /usr/lib/solanum/until-locked ]]; then
   picker=(/usr/lib/solanum/until-locked "${picker[@]}")
+fi
+listed() {
+  printf '%s\n' "${rows[@]}"
+  ((${#rows[@]} <= most)) || cat <&3
+}
+if [[ -n $columns ]]; then
+  exec 3<&0 < <(listed | sed -E 's/ {2,}›$/ ›/; t; s/ {2,}/: /')
+elif ((${#rows[@]} > 0)); then
+  exec 3<&0 < <(listed)
 fi
 exec "${picker[@]}" 2>/dev/null

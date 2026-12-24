@@ -37,6 +37,7 @@ fn main() -> glib::ExitCode {
         }
     }
     log::start("keys");
+    desktop_renderer::choose();
     let app = gtk::Application::builder().application_id(ID).build();
     look::start(&app, "keys");
     let open: Rc<RefCell<Option<Rc<Sheet>>>> = Rc::default();

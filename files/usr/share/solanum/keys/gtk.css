@@ -3,15 +3,79 @@ window.overlay {
 }
 
 .sheet {
-  margin: 48px;
+  margin: 48px 48px 0;
+}
+
+.tight .sheet {
+  margin: 16px 24px 0;
+}
+
+.sheet box.top {
+  margin-right: 12px;
+  padding: 0 8px;
+}
+
+window.overlay box.hints {
+  padding: 8px 56px;
+}
+
+window.overlay .tight box.hints {
+  padding: 8px 32px;
+}
+
+box.below {
+  padding: 8px 56px;
+  box-shadow: inset 0 1px 0 0 var(--line);
+}
+
+.tight box.below {
+  padding: 8px 32px;
+}
+
+.sheet scrollbar {
+  padding: 0 0 0 8px;
+}
+
+.sheet undershoot.bottom {
+  box-shadow: none;
+}
+
+.sheet .edges {
+  color: var(--paper);
 }
 
 list.keys {
+  padding-bottom: 16px;
   background-color: transparent;
 }
 
+list.keys > label.help {
+  padding: 40px 8px 0;
+}
+
 list.keys row {
+  min-height: 20px;
   padding: 4px 8px;
+}
+
+list.keys row:hover {
+  background-color: var(--dim);
+}
+
+list.keys row.group,
+list.keys row.group:hover {
+  min-height: 16px;
+  padding-top: 16px;
+  background-color: transparent;
+}
+
+list.keys label.key {
+  min-height: 20px;
+}
+
+list.keys label.key.held {
+  box-shadow: inset 0 0 0 1px var(--line);
+  color: var(--soft);
 }
 
 list.keys row:selected {
@@ -20,23 +84,17 @@ list.keys row:selected {
 }
 
 list.keys row:selected label.key {
-  border-color: var(--paper);
+  box-shadow: inset 0 0 0 1px var(--paper);
   color: var(--paper);
-}
-
-list.keys row.group {
-  padding-top: 16px;
 }
 
 .board label.cap {
   padding: 0;
-  border: 1px solid var(--line);
+  box-shadow: inset 0 0 0 1px var(--line);
   color: var(--soft);
-  font-size: 11px;
 }
 
 .board label.cap.lit {
-  border-color: var(--ink);
   background-color: var(--ink);
   color: var(--paper);
 }

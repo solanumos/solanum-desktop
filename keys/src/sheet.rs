@@ -1,23 +1,31 @@
 use std::cell::{Cell, RefCell};
-use std::io::{Read, Write};
-use std::os::fd::AsRawFd;
-use std::os::unix::net::UnixStream;
 use std::rc::Rc;
-use std::thread;
 
+use desktop_shared::chord::{self, Heard};
+use desktop_shared::search::Search;
+use desktop_shared::{Sizes, events};
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib, pango};
-use solanum_common::look::{self, Layer};
+use solanum_common::look::{self, Hints, Layer};
 use solanum_common::sway::ipc::WorkspaceChange;
 use solanum_common::sway::{self, Binding, Event, EventType, Fallible, Sway};
 use solanum_common::words::t;
 
-use crate::board::Board;
-use crate::change::{self, Heard, Kept};
+use crate::board::{Board, spoken};
+use crate::change::{self, Kept};
 use crate::groups;
 
-const PAGE: isize = 10;
+const LIST: i32 = 560;
+const BESIDE: i32 = 200;
+const BOARD: i32 = 500;
+const BAR: i32 = 12;
+const GAP: i32 = 32;
+const TOP: i32 = 84;
+const NAME: i32 = 32;
+const TITLE: i32 = 38;
+const TEXT: i32 = 63;
+const AHEAD: f64 = 36.0;
 
 struct Item {
     binding: Binding,
@@ -36,12 +44,16 @@ pub struct Sheet {
     chosen: Cell<Option<usize>>,
     listening: Cell<Option<usize>>,
     list: gtk::ListBox,
+    nothing: gtk::Label,
     scrolled: gtk::ScrolledWindow,
-    search: gtk::Label,
+    search: Search,
+    count: gtk::Label,
     name: gtk::Label,
     command: gtk::Label,
     locked: gtk::Label,
     board: Board,
+    hints: Hints,
+    told: Cell<Option<(bool, &'static str)>>,
 }
 
 fn label(text: &str, class: &str) -> gtk::Label {
@@ -52,30 +64,31 @@ fn label(text: &str, class: &str) -> gtk::Label {
 
 fn keys(chord: &str) -> gtk::Box {
     let keys = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-    for part in chord.split('+') {
-        keys.append(&label(part, "key"));
+    let mut parts = chord.split('+').peekable();
+    while let Some(part) = parts.next() {
+        let key = label(part, "key");
+        if parts.peek().is_some() {
+            key.add_css_class("held");
+        }
+        keys.append(&key);
     }
     keys
 }
 
-fn row(item: &Item, sizes: &gtk::SizeGroup) -> gtk::ListBoxRow {
+fn row(item: &Item) -> gtk::ListBoxRow {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-    let chord = keys(&item.binding.chord);
-    sizes.add_widget(&chord);
-    line.append(&chord);
     let name = gtk::Label::new(Some(&item.binding.name));
     name.set_xalign(0.0);
     name.set_hexpand(true);
+    name.set_max_width_chars(NAME);
     name.set_ellipsize(pango::EllipsizeMode::End);
     line.append(&name);
-    if item.binding.locked {
-        line.append(&label(&t("Lock screen", &[]), "hint"));
-    }
+    line.append(&keys(&spoken(&item.binding.chord)));
     let row = gtk::ListBoxRow::new();
     row.set_child(Some(&line));
     row.update_property(&[
         gtk::accessible::Property::Label(&item.binding.name),
-        gtk::accessible::Property::Description(&item.binding.chord),
+        gtk::accessible::Property::Description(&spoken(&item.binding.chord)),
     ]);
     row
 }
@@ -92,36 +105,94 @@ fn header(group: usize) -> gtk::ListBoxRow {
     row
 }
 
-fn hints() -> gtk::FlowBox {
-    let hints = gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .can_focus(false)
-        .max_children_per_line(8)
-        .column_spacing(16)
-        .halign(gtk::Align::Center)
-        .build();
-    hints.add_css_class("hints");
-    let pairs = [
-        ("Up Down", t("choose", &[])),
-        ("Enter", t("run it", &[])),
-        ("F2", t("change keys", &[])),
-        ("", t("type to filter", &[])),
-        ("Esc", t("close", &[])),
-    ];
-    for (keys, word) in pairs {
-        let pair = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        for key in keys.split_whitespace() {
-            pair.append(&label(key, "key"));
+fn size(sway: &mut Sway) -> (i32, i32) {
+    let outputs = sway.outputs().unwrap_or_default();
+    let output = outputs.iter().find(|output| output.focused);
+    output.map_or((1280, 720), |output| {
+        (output.rect.width, output.rect.height)
+    })
+}
+
+fn edges(list: &gtk::ListBox, scrolled: &gtk::ScrolledWindow) -> gtk::DrawingArea {
+    let edges = gtk::DrawingArea::new();
+    edges.add_css_class("edges");
+    edges.set_can_target(false);
+    edges.set_margin_end(BAR);
+    let along = scrolled.vadjustment();
+    let list = list.downgrade();
+    let place = along.clone();
+    edges.set_draw_func(move |edges, picture, wide, high| {
+        let Some(list) = list.upgrade() else {
+            return;
+        };
+        let (top, foot) = (place.value(), place.value() + f64::from(high));
+        let row = |at: f64| {
+            let row = list.row_at_y(at as i32)?;
+            let bounds = row.compute_bounds(&list)?;
+            let from = f64::from(bounds.y());
+            Some((from, from + f64::from(bounds.height())))
+        };
+        let colour = edges.color();
+        picture.set_source_color(&colour);
+        if let Some((_, end)) = row(top).filter(|(from, _)| *from < top) {
+            picture.rectangle(0.0, 0.0, f64::from(wide), end - top);
         }
-        pair.append(&label(&word, "hint"));
-        hints.append(&pair);
+        if let Some((from, _)) = row(foot - 1.0).filter(|(_, end)| *end > foot) {
+            picture.rectangle(0.0, from - top, f64::from(wide), foot - from);
+        }
+        let _ = picture.fill();
+    });
+    let weak = edges.downgrade();
+    let redraw = move |_: &gtk::Adjustment| {
+        if let Some(edges) = weak.upgrade() {
+            edges.queue_draw();
+        }
+    };
+    along.connect_value_changed(redraw.clone());
+    along.connect_changed(redraw);
+    edges
+}
+
+fn beside(board: &Board, words: [&gtk::Label; 3], free: i32) -> gtk::Box {
+    let side = gtk::Box::new(gtk::Orientation::Vertical, 16);
+    side.set_valign(gtk::Align::Start);
+    side.set_margin_top(TOP);
+    side.set_margin_start(GAP.max(free / 2));
+    side.append(&board.root);
+    for (each, most) in words.into_iter().zip([TITLE, TEXT, TEXT]) {
+        each.set_wrap(true);
+        each.set_wrap_mode(pango::WrapMode::WordChar);
+        each.set_max_width_chars(most);
+        side.append(each);
     }
-    hints
+    side
+}
+
+fn below([name, command, locked]: [&gtk::Label; 3]) -> gtk::Box {
+    let side = gtk::Box::new(gtk::Orientation::Vertical, 4);
+    side.add_css_class("below");
+    let line = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+    for each in [name, command, locked] {
+        each.set_ellipsize(pango::EllipsizeMode::End);
+    }
+    line.append(name);
+    line.append(command);
+    side.append(&line);
+    side.append(locked);
+    side
+}
+
+fn left(event: &Event) -> bool {
+    match event {
+        Event::Mode(mode) => mode.change != change::MODE,
+        Event::Workspace(workspace) => workspace.change == WorkspaceChange::Reload,
+        _ => false,
+    }
 }
 
 impl Sheet {
     pub fn open(app: &gtk::Application) -> Fallible<Rc<Sheet>> {
-        let sway = Sway::connect()?;
+        let mut sway = Sway::connect()?;
         let items: Vec<Item> = sway::bindings()
             .into_iter()
             .map(|binding| {
@@ -129,8 +200,8 @@ impl Sheet {
                 let text = format!(
                     "{} {} {} {}",
                     binding.chord,
+                    spoken(&binding.chord),
                     binding.name,
-                    binding.command,
                     groups::name(group)
                 );
                 Item {
@@ -143,23 +214,41 @@ impl Sheet {
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Keys", &[])));
         look::layer(&window, Layer::Overlay, None);
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
+        let (across, high) = size(&mut sway);
+        let sizes = Sizes::on(high);
+        let room = across - 2 * sizes.margin - BAR;
+        let free = room - sizes.text(LIST) - GAP;
+        let narrow = free < sizes.text(BESIDE);
+        let root = gtk::Box::new(gtk::Orientation::Horizontal, 0);
         root.add_css_class("sheet");
-        let top = gtk::Box::new(gtk::Orientation::Horizontal, 16);
+        root.set_vexpand(true);
+        let left = gtk::Box::new(gtk::Orientation::Vertical, 16);
+        left.set_hexpand(false);
+        let top = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
+        top.add_css_class("top");
         top.append(&label(&t("Keys", &[]), "title"));
-        let search = label("", "hint");
-        search.set_hexpand(true);
-        search.set_xalign(1.0);
-        top.append(&search);
-        root.append(&top);
-        let middle = gtk::Box::new(gtk::Orientation::Horizontal, 32);
-        middle.set_vexpand(true);
+        let search = Search::default();
+        search.widget().set_valign(gtk::Align::Center);
+        top.append(search.widget());
+        let count = label("", "detail");
+        count.set_hexpand(true);
+        count.set_xalign(1.0);
+        top.append(&count);
+        left.append(&top);
+        let wide = if narrow { room } else { sizes.text(LIST) };
         let list = gtk::ListBox::new();
         list.add_css_class("keys");
+        list.set_halign(gtk::Align::Start);
+        list.set_size_request(wide, -1);
         list.set_activate_on_single_click(false);
+        let nothing = label("", "help");
+        nothing.set_xalign(0.0);
+        nothing.set_valign(gtk::Align::Start);
+        nothing.set_wrap(true);
+        nothing.set_max_width_chars(NAME);
+        list.set_placeholder(Some(&nothing));
         let mut order: Vec<usize> = (0..items.len()).collect();
         order.sort_by_key(|at| items[*at].group);
-        let sizes = gtk::SizeGroup::new(gtk::SizeGroupMode::Horizontal);
         let (mut rows, mut headers) = (Vec::new(), Vec::new());
         for at in order {
             let group = items[at].group;
@@ -168,36 +257,46 @@ impl Sheet {
                 list.append(&header);
                 headers.push((group, header));
             }
-            let row = row(&items[at], &sizes);
+            let row = row(&items[at]);
             list.append(&row);
             rows.push((at, row));
         }
         let scrolled = gtk::ScrolledWindow::builder()
             .child(&list)
-            .hexpand(true)
             .vexpand(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
+            .overlay_scrolling(false)
             .build();
-        middle.append(&scrolled);
-        let side = gtk::Box::new(gtk::Orientation::Vertical, 16);
-        side.set_valign(gtk::Align::Center);
-        let board = Board::build();
-        side.append(&board.root);
-        let name = label("", "title");
-        name.set_wrap(true);
+        scrolled.set_size_request(wide + BAR, -1);
+        let whole = gtk::Overlay::new();
+        whole.set_child(Some(&scrolled));
+        whole.add_overlay(&edges(&list, &scrolled));
+        left.append(&whole);
+        root.append(&left);
+        let board = Board::build(sizes);
+        let free = room + sizes.margin - wide - Board::wide(sizes);
+        let shown = free >= 2 * GAP && high >= sizes.text(BOARD);
+        board.root.set_visible(shown);
+        let name = label("", if narrow { "name" } else { "title" });
         let command = label("", "code");
-        command.set_wrap(true);
-        command.set_wrap_mode(pango::WrapMode::WordChar);
         let locked = label("", "hint");
-        for each in [&name, &command, &locked] {
+        let words = [&name, &command, &locked];
+        for each in words {
             each.set_xalign(0.0);
-            each.set_max_width_chars(48);
-            side.append(each);
         }
-        middle.append(&side);
-        root.append(&middle);
-        root.append(&hints());
-        window.set_child(Some(&root));
+        let whole = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        if sizes.tight {
+            whole.add_css_class("tight");
+        }
+        whole.append(&root);
+        if narrow {
+            whole.append(&below(words));
+        } else {
+            root.append(&beside(&board, words, free));
+        }
+        let hints = Hints::new();
+        whole.append(hints.widget());
+        window.set_child(Some(&whole));
         let sheet = Rc::new(Sheet {
             window,
             sway: RefCell::new(sway),
@@ -209,12 +308,16 @@ impl Sheet {
             chosen: Cell::new(None),
             listening: Cell::new(None),
             list,
+            nothing,
             scrolled,
             search,
+            count,
             name,
             command,
             locked,
             board,
+            hints,
+            told: Cell::default(),
         });
         sheet.listen();
         sheet.follow();
@@ -233,6 +336,14 @@ impl Sheet {
         });
         self.window.add_controller(keys);
         let weak = Rc::downgrade(self);
+        self.search.on_typed(move |text| {
+            if let Some(sheet) = weak.upgrade() {
+                sheet.leave();
+                sheet.filter.replace(text.to_string());
+                sheet.fill();
+            }
+        });
+        let weak = Rc::downgrade(self);
         self.list.connect_row_selected(move |_, row| {
             let Some(sheet) = weak.upgrade() else {
                 return;
@@ -245,6 +356,7 @@ impl Sheet {
                     .map(|(at, _)| *at)
             });
             if at.is_some() && at != sheet.chosen.get() {
+                sheet.leave();
                 sheet.choose(at);
             }
         });
@@ -257,47 +369,16 @@ impl Sheet {
     }
 
     fn follow(self: &Rc<Self>) {
-        let kinds = [EventType::Mode, EventType::Workspace];
-        let Ok(events) = self.sway.borrow().events(&kinds) else {
-            return;
-        };
-        let Ok((reader, mut writer)) = UnixStream::pair() else {
-            return;
-        };
-        if reader.set_nonblocking(true).is_err() {
-            return;
-        }
-        let spawned = thread::Builder::new()
-            .name(String::from("keys-mode"))
-            .spawn(move || {
-                for event in events {
-                    let left = match &event {
-                        Event::Mode(mode) => mode.change != change::MODE,
-                        Event::Workspace(workspace) => workspace.change == WorkspaceChange::Reload,
-                        _ => false,
-                    };
-                    if left && writer.write_all(&[1]).is_err() {
-                        return;
-                    }
-                }
-            });
-        if spawned.is_err() {
-            return;
-        }
         let weak = Rc::downgrade(self);
-        let condition = glib::IOCondition::IN | glib::IOCondition::HUP;
-        glib::unix_fd_add_local(reader.as_raw_fd(), condition, move |_, condition| {
-            let mut buffer = [0u8; 64];
-            while matches!((&reader).read(&mut buffer), Ok(read) if read > 0) {}
+        let kinds = [EventType::Mode, EventType::Workspace];
+        let heard = events::follow(&self.sway.borrow(), &kinds, left, move |_| {
             if let Some(sheet) = weak.upgrade() {
                 sheet.ended();
             }
-            if condition.contains(glib::IOCondition::HUP) {
-                glib::ControlFlow::Break
-            } else {
-                glib::ControlFlow::Continue
-            }
         });
+        if let Err(error) = heard {
+            log::warn(format_args!("Sway's modes couldn't be followed: {error}"));
+        }
     }
 
     fn ended(&self) {
@@ -332,32 +413,58 @@ impl Sheet {
             .filter(|at| shown.iter().any(|(each, _)| each == at))
             .or_else(|| shown.first().map(|(at, _)| *at));
         *self.shown.borrow_mut() = shown;
-        if filter.is_empty() {
-            self.search.set_text(&t("Type to filter", &[]));
-        } else {
-            self.search.set_text(&t("Filter: %s", &[&filter]));
-        }
+        self.search.show(&self.filter.borrow());
         self.choose(chosen);
+    }
+
+    fn tell(&self) {
+        let (own, esc) = if self.listening.get().is_some() {
+            (false, "cancel")
+        } else if self.filter.borrow().is_empty() {
+            (self.chosen.get().is_some(), "close")
+        } else {
+            (self.chosen.get().is_some(), "clear")
+        };
+        let now = Some((own, esc));
+        if self.told.replace(now) == now {
+            return;
+        }
+        let keys = [
+            ("Up Down", &*t("move", &[])),
+            ("PgUp PgDn", &t("group", &[])),
+            ("Enter", &t("run it", &[])),
+            ("F2", &t("change keys", &[])),
+        ];
+        let own = if own { keys.as_slice() } else { &[] };
+        self.hints.tell(own, &[("Esc", &t(esc, &[]))]);
     }
 
     fn choose(&self, at: Option<usize>) {
         self.chosen.set(at);
+        self.tell();
         let shown = self.shown.borrow();
         let found = at.and_then(|at| shown.iter().find(|(each, _)| *each == at));
         let Some((at, row)) = found else {
             self.list.select_row(None::<&gtk::ListBoxRow>);
             let filter = self.filter.borrow();
-            self.name.set_text(&if filter.is_empty() {
+            self.nothing.set_text(&if filter.is_empty() {
                 t("No keys are set", &[])
             } else {
-                t("Nothing matches %s", &[&*filter])
+                t(
+                    "Nothing matches %s. Press Esc to clear the search",
+                    &[&*filter],
+                )
             });
-            self.command.set_text("");
-            self.locked.set_text("");
+            for each in [&self.name, &self.command, &self.locked, &self.count] {
+                each.set_text("");
+            }
             self.board.show("");
             return;
         };
+        let place = shown.iter().position(|(each, _)| each == at).unwrap_or(0) + 1;
+        self.count.set_text(&t("%d of %d", &[&place, &shown.len()]));
         self.list.select_row(Some(row));
+        row.grab_focus();
         self.reveal(row);
         let binding = &self.items[*at].binding;
         self.name.set_text(&binding.name);
@@ -375,14 +482,35 @@ impl Sheet {
             return;
         };
         let adjustment = self.scrolled.vadjustment();
-        let top = f64::from(bounds.y());
-        let bottom = top + f64::from(bounds.height());
+        let top = f64::from(bounds.y()) - AHEAD;
+        let bottom = f64::from(bounds.y() + bounds.height()) + AHEAD;
         let (value, page) = (adjustment.value(), adjustment.page_size());
         if top < value {
             adjustment.set_value(top);
         } else if bottom > value + page {
             adjustment.set_value(bottom - page);
         }
+    }
+
+    fn jump(&self, on: bool) {
+        let next = {
+            let shown = self.shown.borrow();
+            let group = |at: usize| self.items[shown[at].0].group;
+            let now = self
+                .chosen
+                .get()
+                .and_then(|at| shown.iter().position(|(each, _)| *each == at));
+            let Some(now) = now else {
+                return;
+            };
+            let begins = |at: &usize| *at == 0 || group(at - 1) != group(*at);
+            let found = match on {
+                true => (now + 1..shown.len()).find(begins),
+                false => (0..now).rev().find(begins),
+            };
+            shown[found.unwrap_or(now)].0
+        };
+        self.choose(Some(next));
     }
 
     fn step(&self, by: isize) {
@@ -403,7 +531,7 @@ impl Sheet {
 
     fn key(&self, key: gdk::Key, code: u32, state: gdk::ModifierType) -> glib::Propagation {
         if let Some(at) = self.listening.get() {
-            match change::heard(&WidgetExt::display(&self.window), key, code, state) {
+            match chord::heard(&WidgetExt::display(&self.window), key, code, state) {
                 Heard::Wait => {}
                 Heard::Cancel => self.stop(),
                 Heard::Bare => self
@@ -420,8 +548,8 @@ impl Sheet {
         match key {
             gdk::Key::Up => self.step(-1),
             gdk::Key::Down => self.step(1),
-            gdk::Key::Page_Up => self.step(-PAGE),
-            gdk::Key::Page_Down => self.step(PAGE),
+            gdk::Key::Page_Up => self.jump(false),
+            gdk::Key::Page_Down => self.jump(true),
             gdk::Key::Home => self.step(isize::MIN),
             gdk::Key::End => self.step(isize::MAX),
             gdk::Key::Return | gdk::Key::KP_Enter => self.run(),
@@ -504,28 +632,29 @@ impl Sheet {
             .set_text(&t("New keys for %s", &[&item.binding.name]));
         self.command.set_text(&t(
             "Press them now, or Esc to keep %s",
-            &[&item.binding.chord],
+            &[&spoken(&item.binding.chord)],
         ));
         self.locked.set_text("");
         self.board.show("");
+        self.tell();
     }
 
     fn take(&self, at: usize, chord: &str) {
         self.board.show(chord);
         let binding = &self.items[at].binding;
-        if change::base(&binding.chord) == chord {
+        if chord::base(&binding.chord) == chord {
             self.stop();
             return;
         }
         let clash = self.items.iter().enumerate().find(|(each, item)| {
             *each != at
                 && item.binding.locked == binding.locked
-                && change::base(&item.binding.chord) == chord
+                && chord::base(&item.binding.chord) == chord
         });
         if let Some((_, item)) = clash {
             self.locked.set_text(&t(
                 "%s already runs %s. Press other keys",
-                &[&chord, &item.binding.name],
+                &[&spoken(chord), &item.binding.name],
             ));
             return;
         }
@@ -550,6 +679,7 @@ impl Sheet {
     pub fn leave(&self) {
         if self.listening.take().is_some() {
             self.mode("default");
+            self.tell();
         }
     }
 

@@ -1,17 +1,26 @@
-use std::collections::HashMap;
+use std::cell::Cell;
 use std::rc::Rc;
 
+use desktop_shared::Sizes;
+use desktop_shared::search::Search;
 use solanum_common::look::gtk::prelude::*;
-use solanum_common::look::gtk::{self, gio, graphene, pango};
+use solanum_common::look::gtk::{self, glib, graphene, pango};
+use solanum_common::look::{Hints, Slide, Stops};
 use solanum_common::words::t;
 
+use crate::card::{Card, Faces, Names, Told};
 use crate::desk::{Area, Desk, Space, Win};
 
-const GAP: i32 = 28;
-const CAPTION: i32 = 30;
-const MARGIN: i32 = 48;
-const INFO: i32 = 150;
-const HIDDEN: i32 = 72;
+const SMALL: f64 = 72.0;
+const PART: i32 = 16;
+const NUMBER: i32 = 32;
+const SPACE: i32 = 8;
+const GAP: i32 = 4;
+const LEAST: i32 = 28;
+const KEPT: (i32, i32) = (160, 24);
+const BAR: i32 = 12;
+const LONGEST: i32 = 24;
+const HAND: f64 = 12.0;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Target {
@@ -22,50 +31,60 @@ pub enum Target {
 pub enum Act {
     Go(i64),
     Visit(Target),
+    Search(String),
 }
 
 pub type Heard = Rc<dyn Fn(Act)>;
 
-#[derive(Default)]
-pub struct Names(HashMap<String, (String, Option<gio::Icon>)>);
+struct Place {
+    target: Target,
+    screen: gtk::Widget,
+    whole: gtk::Box,
+}
 
-impl Names {
-    pub fn of(&mut self, app: &str) -> (String, Option<gio::Icon>) {
-        let found = self.0.entry(app.to_string()).or_insert_with(|| {
-            let lower = app.to_lowercase();
-            let info = [app, lower.as_str()]
-                .into_iter()
-                .filter(|id| !id.is_empty() && !id.contains('/'))
-                .find_map(|id| gio::DesktopAppInfo::new(&format!("{id}.desktop")));
-            match info {
-                Some(info) => (info.name().to_string(), info.icon()),
-                None => (app.to_string(), None),
-            }
-        });
-        found.clone()
-    }
+struct Shown {
+    id: i64,
+    button: gtk::Button,
+    around: gtk::Widget,
 }
 
 pub struct View {
-    pub root: gtk::Box,
+    pub root: gtk::Overlay,
     pub columns: usize,
+    sizes: Sizes,
+    search: Search,
+    faces: Faces,
     heading: gtk::Label,
+    title: gtk::Label,
     detail: gtk::Label,
-    boxes: Vec<(i64, gtk::Button)>,
-    cells: Vec<(Target, gtk::Widget)>,
-    shelf: Option<(gtk::ScrolledWindow, gtk::Box)>,
+    hints: Hints,
+    told: Cell<Option<(bool, &'static str)>>,
+    boxes: Vec<Shown>,
+    places: Vec<Place>,
+    slide: Slide,
+    seen: Rc<glib::WeakRef<gtk::Widget>>,
+    air: gtk::Fixed,
 }
 
-fn fit(count: i32, wide: i32, high: i32, ratio: f64) -> (i32, i32) {
+fn tall(widget: &impl IsA<gtk::Widget>, wide: i32) -> i32 {
+    widget.measure(gtk::Orientation::Vertical, wide).1
+}
+
+fn fit(count: i32, room: (i32, i32), gap: i32, caption: i32, ratio: f64) -> (i32, i32) {
+    let across = |columns: i32| f64::from(room.0 - (columns - 1) * gap) / f64::from(columns);
     let mut best = (1, 0.0);
-    for columns in 1..=count.max(1) {
+    for columns in 1..=count {
         let rows = (count + columns - 1) / columns;
-        let across = f64::from(wide - (columns - 1) * GAP) / f64::from(columns);
-        let down = f64::from(high - (rows - 1) * GAP) / f64::from(rows) - f64::from(CAPTION);
-        let width = across.min(down * ratio);
+        let down = f64::from(room.1 - (rows - 1) * gap) / f64::from(rows) - f64::from(caption);
+        let width = across(columns).min(down * ratio);
         if width > best.1 {
             best = (columns, width);
         }
+    }
+    let least = (SMALL * ratio.max(1.0)).min(across(1));
+    if best.1 < least {
+        let most = (1..=count).rev().find(|each| across(*each) >= least);
+        best = (most.unwrap_or(1), least);
     }
     (best.0, best.1.max(1.0) as i32)
 }
@@ -78,20 +97,73 @@ fn ratio(screen: Area) -> f64 {
     }
 }
 
-fn place(area: Area, screen: Area, wide: i32, high: i32) -> (i32, i32, i32, i32) {
-    let across = f64::from(wide) / f64::from(screen.width.max(1));
-    let down = f64::from(high) / f64::from(screen.height.max(1));
-    let x = (f64::from(area.x - screen.x) * across).max(0.0) as i32;
-    let y = (f64::from(area.y - screen.y) * down).max(0.0) as i32;
-    let x = x.min(wide - 6).max(0);
-    let y = y.min(high - 6).max(0);
-    let width = ((f64::from(area.width) * across) as i32)
-        .max(6)
-        .min(wide - x);
-    let height = ((f64::from(area.height) * down) as i32)
-        .max(6)
-        .min(high - y);
-    (x, y, width, height)
+fn within(area: Area, screen: Area, room: Area) -> Area {
+    let side = |from: i32, long: i32, whole: i32, room: i32| {
+        let scaled = |at: i32| {
+            let at = f64::from(at) * f64::from(room) / f64::from(whole.max(1));
+            (at.round() as i32).clamp(0, room)
+        };
+        let least = LEAST.min(room);
+        let start = scaled(from).min(room - least);
+        let end = scaled(from + long).max(start + least);
+        (start, end - start)
+    };
+    let (x, width) = side(area.x - screen.x, area.width, screen.width, room.width);
+    let (y, height) = side(area.y - screen.y, area.height, screen.height, room.height);
+    Area {
+        x: room.x + x,
+        y: room.y + y,
+        width,
+        height,
+    }
+}
+
+struct Laid<'a> {
+    win: &'a Win,
+    area: Area,
+    floats: bool,
+    card: Card,
+}
+
+fn shape(space: &Space, (width, height): (i32, i32)) -> (i32, i32) {
+    let own = ratio(space.screen);
+    let tall = (f64::from(width) / own).round() as i32;
+    if tall <= height {
+        (width, tall)
+    } else {
+        ((f64::from(height) * own).round() as i32, height)
+    }
+}
+
+fn spread<'a>(space: &'a Space, (wide, high): (i32, i32), names: &mut Names) -> Vec<Laid<'a>> {
+    let room = Area {
+        x: SPACE,
+        y: SPACE,
+        width: (wide - 2 * SPACE).max(0),
+        height: (high - 2 * SPACE).max(0),
+    };
+    let tiled = space.tiles.iter().flat_map(|tiles| tiles.lay(room, SPACE));
+    let floating = space.floats.iter().flat_map(|(area, tile)| {
+        let own = within(*area, space.screen, room);
+        tile.lay(own, SPACE)
+    });
+    let tiled = tiled.map(|(id, area)| (id, area, false));
+    let placed: Vec<_> = tiled
+        .chain(floating.map(|(id, area)| (id, area, true)))
+        .collect();
+    let areas: Vec<Area> = placed.iter().map(|(_, area, _)| *area).collect();
+    let laid = placed.into_iter().enumerate();
+    let laid = laid.filter_map(|(at, (id, area, floats))| {
+        let win = space.windows.iter().find(|win| win.id == id)?;
+        let card = Card::new(names.of(win), area, &areas[at + 1..]);
+        Some(Laid {
+            win,
+            area,
+            floats,
+            card,
+        })
+    });
+    laid.collect()
 }
 
 fn label(text: &str, class: &str) -> gtk::Label {
@@ -106,163 +178,266 @@ fn line(text: &str, class: &str) -> gtk::Label {
     line
 }
 
-fn hints() -> gtk::FlowBox {
-    let hints = gtk::FlowBox::builder()
-        .selection_mode(gtk::SelectionMode::None)
-        .can_focus(false)
-        .max_children_per_line(8)
-        .column_spacing(16)
-        .halign(gtk::Align::Center)
-        .build();
-    hints.add_css_class("hints");
-    let pairs = [
-        ("Left Right", t("choose", &[])),
-        ("Enter", t("go to it", &[])),
-        ("Ctrl 1…0", t("move it to a workspace", &[])),
-        ("", t("type to filter", &[])),
-        ("Esc", t("close", &[])),
-    ];
-    for (keys, word) in pairs {
-        let pair = gtk::Box::new(gtk::Orientation::Horizontal, 4);
-        for key in keys.split_whitespace() {
-            pair.append(&label(key, "key"));
-        }
-        pair.append(&label(&word, "hint"));
-        hints.append(&pair);
+pub fn place(win: &Win, desk: &Desk) -> String {
+    match desk.space_of(win.id) {
+        Some(space) if desk.several() => t("Workspace %s on %s", &[&space.name, &space.output]),
+        Some(space) => t("Workspace %s", &[&space.name]),
+        None => t("Hidden", &[]),
     }
-    hints
 }
 
-fn window(win: &Win, name: &str, icon: Option<gio::Icon>, size: (i32, i32)) -> gtk::Button {
-    let (wide, high) = size;
+fn button(card: &Card, place: &str, size: (i32, i32)) -> gtk::Button {
+    let Told { app, title } = &card.told;
+    let (said, about) = match title.is_empty() {
+        true => (app, place.to_string()),
+        false => (title, format!("{app} · {place}")),
+    };
+    let inside = gtk::Overlay::new();
+    inside.add_overlay(&card.root);
     let button = gtk::Button::new();
     button.add_css_class("window");
-    button.set_focusable(false);
-    button.set_size_request(wide, high);
+    button.set_size_request(size.0, size.1);
     button.set_overflow(gtk::Overflow::Hidden);
-    let inside = gtk::Box::new(gtk::Orientation::Vertical, 4);
-    inside.set_valign(gtk::Align::Center);
-    let titled = wide >= 72 && high >= 24;
-    let room = if titled { 64 } else { 36 };
-    if let Some(icon) = icon.filter(|_| wide >= 36 && high >= room) {
-        let image = gtk::Image::from_gicon(&icon);
-        image.set_pixel_size(24);
-        inside.append(&image);
-    }
-    if titled {
-        inside.append(&line(&win.title, "detail"));
-    }
     button.set_child(Some(&inside));
     button.update_property(&[
-        gtk::accessible::Property::Label(&win.title),
-        gtk::accessible::Property::Description(name),
+        gtk::accessible::Property::Label(said),
+        gtk::accessible::Property::Description(&about),
     ]);
     button
 }
 
 impl View {
-    pub fn build(desk: &Desk, names: &mut Names, size: (i32, i32), heard: &Heard) -> View {
-        let root = gtk::Box::new(gtk::Orientation::Vertical, 16);
-        root.add_css_class("overview");
-        root.set_margin_top(MARGIN);
-        root.set_margin_start(MARGIN);
-        root.set_margin_end(MARGIN);
+    pub fn build(
+        window: &gtk::ApplicationWindow,
+        output: Option<&str>,
+        desk: &Desk,
+        names: &mut Names,
+        heard: &Heard,
+    ) -> View {
+        let screen = desk.screen(output);
+        let sizes = Sizes::on(screen.height);
+        let (gap, air) = if sizes.tight { (16, 4) } else { (32, 36) };
+        let whole = gtk::Box::new(gtk::Orientation::Vertical, 0);
+        let inside = gtk::Box::new(gtk::Orientation::Vertical, PART);
+        inside.add_css_class("overview");
+        inside.set_vexpand(true);
+        let typed = Rc::clone(heard);
+        let search = Search::default();
+        search.on_typed(move |text| typed(Act::Search(text.to_string())));
+        search.widget().set_halign(gtk::Align::Center);
+        inside.append(search.widget());
+        let content = gtk::Box::new(gtk::Orientation::Vertical, PART);
+        content.add_css_class("cells");
+        let detail = line("", "detail");
         let mut view = View {
-            root,
+            root: gtk::Overlay::new(),
             columns: 1,
+            sizes,
+            search,
+            faces: Faces::new(sizes, &detail),
             heading: line("", "title"),
-            detail: line("", "detail"),
+            title: line("", "detail"),
+            detail,
+            hints: Hints::new(),
+            told: Cell::default(),
             boxes: Vec::new(),
-            cells: Vec::new(),
-            shelf: None,
+            places: Vec::new(),
+            slide: Slide::new(&content),
+            seen: Rc::default(),
+            air: gtk::Fixed::new(),
         };
-        let screen = desk
-            .spaces
-            .iter()
-            .find(|space| Some(&space.output) == desk.output.as_ref())
-            .map_or(Area::default(), |space| space.screen);
-        let several = desk.several();
+        inside.append(view.slide.widget());
+        inside.append(&view.info());
+        whole.append(&inside);
+        let hints = view.hints.widget();
+        whole.append(hints);
+        view.tell(true, "close");
+        if sizes.tight {
+            whole.add_css_class("tight");
+        }
+        view.air.set_can_target(false);
+        view.root.set_child(Some(&whole));
+        view.root.add_overlay(&view.air);
+        window.set_child(Some(&view.root));
+        hints.set_height_request(tall(hints, screen.width));
+        let ratio = ratio(screen);
+        let room = screen.width - 2 * sizes.margin;
+        let mut taken = tall(&whole, screen.width) + air;
+        let shelf = view.shelve(desk, names, room, heard);
+        if let Some(shelf) = &shelf {
+            content.append(shelf);
+            taken += tall(shelf, room) + PART;
+        }
+        let caption = SPACE + NUMBER.max(tall(&view.heading, -1));
         let count = desk.spaces.len() as i32 + 1;
-        let hidden = if desk.hidden.is_empty() { 0 } else { HIDDEN };
-        let wide = size.0 - 2 * MARGIN;
-        let high = size.1 - 2 * MARGIN - INFO - hidden;
-        let (columns, width) = fit(count, wide, high, ratio(screen));
+        let room = (room, screen.height - taken);
+        let (columns, width) = fit(count, room, gap, caption, ratio);
+        let height = (f64::from(width) / ratio).round() as i32;
         view.columns = columns as usize;
-        let height = (f64::from(width) / ratio(screen)) as i32;
-        let grid = gtk::Box::new(gtk::Orientation::Vertical, GAP);
+        let cells = view.cells(desk, (width, height), caption, names, heard);
+        let rows = cells.chunks(view.columns).map(|cells| {
+            let row = gtk::Box::new(gtk::Orientation::Horizontal, gap);
+            row.set_halign(gtk::Align::Center);
+            for cell in cells {
+                row.append(cell);
+            }
+            row
+        });
+        let rows: Vec<gtk::Box> = rows.collect();
+        let grid = gtk::Box::new(gtk::Orientation::Vertical, gap);
         grid.set_vexpand(true);
         grid.set_valign(gtk::Align::Center);
-        let mut row = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
-        for (at, space) in desk.spaces.iter().enumerate() {
-            if at % view.columns == 0 {
-                row = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
-                row.set_halign(gtk::Align::Center);
-                grid.append(&row);
+        for row in &rows {
+            grid.append(row);
+        }
+        content.prepend(&grid);
+        view.stop(rows.into_iter().chain(shelf));
+        view
+    }
+
+    fn tell(&self, marked: bool, esc: &'static str) {
+        let now = Some((marked, esc));
+        if self.told.replace(now) == now {
+            return;
+        }
+        let own = [
+            ("Left Right", &*t("move", &[])),
+            ("Enter", &t("go to it", &[])),
+            ("Ctrl 1…0", &t("move it to a workspace", &[])),
+        ];
+        let own = if marked { own.as_slice() } else { &[] };
+        self.hints.tell(own, &[("Esc", &t(esc, &[]))]);
+    }
+
+    fn info(&self) -> gtk::Box {
+        let info = if self.sizes.tight {
+            gtk::Box::new(gtk::Orientation::Horizontal, PART)
+        } else {
+            gtk::Box::new(gtk::Orientation::Vertical, SPACE)
+        };
+        info.add_css_class("info");
+        let about = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
+        about.append(&self.title);
+        about.append(&self.detail);
+        about.set_halign(gtk::Align::Center);
+        info.append(&self.heading);
+        info.append(&about);
+        if self.sizes.tight {
+            for each in [self.heading.upcast_ref::<gtk::Widget>(), about.upcast_ref()] {
+                each.set_valign(gtk::Align::BaselineFill);
             }
-            row.append(&view.cell(space, (width, height), several, names, heard));
+            info.set_halign(gtk::Align::Center);
         }
-        if desk.spaces.len() % view.columns == 0 {
-            row = gtk::Box::new(gtk::Orientation::Horizontal, GAP);
-            row.set_halign(gtk::Align::Center);
-            grid.append(&row);
-        }
+        info
+    }
+
+    fn cells(
+        &mut self,
+        desk: &Desk,
+        size: (i32, i32),
+        caption: i32,
+        names: &mut Names,
+        heard: &Heard,
+    ) -> Vec<gtk::Box> {
         let fresh = (1..).find(|number| {
             desk.spaces
                 .iter()
                 .all(|space| space.number != Some(*number))
         });
-        row.append(&view.fresh(Target::Number(fresh.unwrap_or(1)), (width, height), heard));
-        view.root.append(&grid);
-        if !desk.hidden.is_empty() {
-            let shelf = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            shelf.set_halign(gtk::Align::Center);
-            shelf.append(&label(&t("Hidden", &[]), "heading"));
-            let row = gtk::Box::new(gtk::Orientation::Horizontal, 8);
-            for win in &desk.hidden {
-                let (name, icon) = names.of(&win.app);
-                let button = window(win, &name, icon, (160, 40));
-                view.hear(&button, win.id, heard);
-                row.append(&button);
-            }
-            let scrolled = gtk::ScrolledWindow::builder()
-                .child(&row)
-                .vscrollbar_policy(gtk::PolicyType::Never)
-                .propagate_natural_width(true)
-                .build();
-            shelf.append(&scrolled);
-            view.root.append(&shelf);
-            view.shelf = Some((scrolled, row));
-        }
-        let info = gtk::Box::new(gtk::Orientation::Vertical, 8);
-        info.set_margin_bottom(MARGIN / 2);
-        info.append(&view.heading);
-        info.append(&view.detail);
-        info.append(&hints());
-        view.root.append(&info);
-        view
+        let laid = desk.spaces.iter().map(|space| {
+            let own = shape(space, size);
+            (own, spread(space, own, names))
+        });
+        let laid: Vec<((i32, i32), Vec<Laid>)> = laid.collect();
+        let cards = laid.iter().map(|(_, laid)| {
+            let cards = laid.iter().map(|laid| &laid.card);
+            cards.collect()
+        });
+        self.faces.fit(&cards.collect::<Vec<Vec<&Card>>>());
+        let cells = desk.spaces.iter().zip(laid);
+        let cells =
+            cells.map(|(space, (own, laid))| self.cell(space, size, own, laid, desk, heard));
+        let mut cells: Vec<gtk::Box> = cells.collect();
+        cells.push(self.fresh(Target::Number(fresh.unwrap_or(1)), size, caption, heard));
+        cells
     }
 
-    fn hear(&mut self, button: &gtk::Button, id: i64, heard: &Heard) {
+    fn shelve(
+        &mut self,
+        desk: &Desk,
+        names: &mut Names,
+        wide: i32,
+        heard: &Heard,
+    ) -> Option<gtk::Box> {
+        if desk.hidden.is_empty() {
+            return None;
+        }
+        let shelf = gtk::Box::new(gtk::Orientation::Vertical, SPACE);
+        shelf.add_css_class("shelf");
+        shelf.set_halign(gtk::Align::Center);
+        shelf.append(&label(&t("Hidden", &[]), "heading"));
+        let row = gtk::Box::new(gtk::Orientation::Horizontal, SPACE);
+        let sizes = self.sizes;
+        let size = (sizes.text(KEPT.0), sizes.text(KEPT.1) + PART);
+        let own = Area {
+            width: size.0,
+            height: size.1,
+            ..Area::default()
+        };
+        let cards = desk.hidden.iter();
+        let cards = cards.map(|win| Card::new(names.of(win), own, &[]));
+        let cards: Vec<Card> = cards.collect();
+        self.faces.fit(&[cards.iter().collect()]);
+        for (win, card) in desk.hidden.iter().zip(&cards) {
+            let button = button(card, &place(win, desk), size);
+            self.hear(&button, win.id, &shelf, heard);
+            row.append(&button);
+        }
+        let scrolled = gtk::ScrolledWindow::builder()
+            .child(&row)
+            .vscrollbar_policy(gtk::PolicyType::Never)
+            .overlay_scrolling(false)
+            .propagate_natural_width(true)
+            .build();
+        if desk.hidden.len() as i32 * (size.0 + SPACE) - SPACE > wide {
+            scrolled.set_size_request(-1, size.1 + BAR);
+        }
+        shelf.append(&scrolled);
+        Some(shelf)
+    }
+
+    fn stop(&self, at: impl Iterator<Item = gtk::Box>) {
+        let at: Vec<_> = at.map(|each| each.downgrade()).collect();
+        let seen = Rc::clone(&self.seen);
+        self.slide.stop_at(move |slide| Stops {
+            at: at
+                .iter()
+                .filter_map(|each| slide.span(&each.upgrade()?))
+                .map(|(top, _)| top)
+                .collect(),
+            held: seen.upgrade().and_then(|seen| slide.span(&seen)),
+        });
+    }
+
+    fn hear(&mut self, button: &gtk::Button, id: i64, around: &gtk::Box, heard: &Heard) {
         let heard = Rc::clone(heard);
         button.connect_clicked(move |_| heard(Act::Go(id)));
-        self.boxes.push((id, button.clone()));
+        self.boxes.push(Shown {
+            id,
+            button: button.clone(),
+            around: around.clone().upcast(),
+        });
     }
 
     fn cell(
         &mut self,
         space: &Space,
-        size: (i32, i32),
-        several: bool,
-        names: &mut Names,
+        (width, height): (i32, i32),
+        (wide, high): (i32, i32),
+        laid: Vec<Laid>,
+        desk: &Desk,
         heard: &Heard,
     ) -> gtk::Box {
-        let (width, height) = size;
-        let own = ratio(space.screen);
-        let (wide, high) = if own >= f64::from(width) / f64::from(height.max(1)) {
-            (width, (f64::from(width) / own) as i32)
-        } else {
-            ((f64::from(height) * own) as i32, height)
-        };
         let screen = gtk::Fixed::builder()
             .accessible_role(gtk::AccessibleRole::Group)
             .build();
@@ -270,35 +445,52 @@ impl View {
         screen.set_halign(gtk::Align::Center);
         screen.set_valign(gtk::Align::Center);
         screen.add_css_class("screen");
-        if space.focused {
-            screen.add_css_class("current");
-        }
         let name = t("Workspace %s", &[&space.name]);
         screen.update_property(&[gtk::accessible::Property::Label(&name)]);
-        for win in &space.windows {
-            let (x, y, across, down) = place(win.area, space.screen, wide, high);
-            let (app, icon) = names.of(&win.app);
-            let button = window(win, &app, icon, (across, down));
-            self.hear(&button, win.id, heard);
-            screen.put(&button, f64::from(x), f64::from(y));
+        let cell = gtk::Box::new(gtk::Orientation::Vertical, SPACE);
+        for Laid {
+            win,
+            area,
+            floats,
+            card,
+        } in laid
+        {
+            let size = (area.width, area.height);
+            let button = button(&card, &place(win, desk), size);
+            if floats {
+                button.add_css_class("floats");
+            }
+            if self.faces.whole(size) {
+                button.add_css_class("whole");
+            }
+            self.hear(&button, win.id, &cell, heard);
+            screen.put(&button, f64::from(area.x), f64::from(area.y));
         }
         let frame = gtk::Box::new(gtk::Orientation::Vertical, 0);
         frame.set_size_request(width, height);
         frame.append(&screen);
-        let caption = if several {
+        let caption = if desk.several() {
             format!("{} · {}", space.name, space.output)
         } else {
             space.name.clone()
         };
-        let cell = gtk::Box::new(gtk::Orientation::Vertical, 8);
         cell.append(&frame);
-        cell.append(&line(&caption, "heading"));
-        self.cells
-            .push((Target::Name(space.name.clone()), screen.upcast()));
+        let number = line(&caption, "title");
+        number.add_css_class("number");
+        number.set_halign(gtk::Align::Center);
+        if space.focused {
+            number.add_css_class("inverted");
+        }
+        cell.append(&number);
+        self.places.push(Place {
+            target: Target::Name(space.name.clone()),
+            screen: screen.upcast(),
+            whole: cell.clone(),
+        });
         cell
     }
 
-    fn fresh(&mut self, target: Target, size: (i32, i32), heard: &Heard) -> gtk::Box {
+    fn fresh(&mut self, target: Target, size: (i32, i32), caption: i32, heard: &Heard) -> gtk::Box {
         let button = gtk::Button::new();
         button.set_child(Some(&gtk::Label::new(Some("+"))));
         button.add_css_class("fresh");
@@ -308,43 +500,68 @@ impl View {
         button.update_property(&[gtk::accessible::Property::Label(&name)]);
         let (heard, aim) = (Rc::clone(heard), target.clone());
         button.connect_clicked(move |_| heard(Act::Visit(aim.clone())));
-        let cell = gtk::Box::new(gtk::Orientation::Vertical, 8);
+        let cell = gtk::Box::new(gtk::Orientation::Vertical, SPACE);
         cell.append(&button);
-        cell.append(&label(&name, "heading"));
-        self.cells.push((target, button.upcast()));
+        let words = self.heading.create_pango_layout(Some(&name));
+        let fits = words.pixel_size().0 <= size.0;
+        let words = label(if fits { &name } else { "" }, "title");
+        words.add_css_class("quiet");
+        words.set_halign(gtk::Align::Center);
+        words.set_height_request(caption - SPACE);
+        cell.append(&words);
+        self.places.push(Place {
+            target,
+            screen: button.upcast(),
+            whole: cell.clone(),
+        });
         cell
     }
 
-    pub fn mark(&self, chosen: Option<i64>, shown: &[i64], heading: &str, detail: &str) {
-        for (id, button) in &self.boxes {
-            set(button, "chosen", Some(*id) == chosen);
-            set(button, "dim", !shown.contains(id));
+    pub fn mark(
+        &self,
+        chosen: Option<i64>,
+        shown: &[i64],
+        filter: &str,
+        [heading, title, detail]: [&str; 3],
+    ) {
+        self.search.show(filter);
+        for each in &self.boxes {
+            set(&each.button, "chosen", Some(each.id) == chosen);
+            set(&each.button, "dim", !shown.contains(&each.id));
         }
         self.heading.set_text(heading);
-        self.detail.set_text(detail);
-        self.reveal(chosen);
-    }
-
-    fn reveal(&self, chosen: Option<i64>) {
-        let Some((scrolled, row)) = &self.shelf else {
-            return;
+        self.title.set_text(title);
+        self.title.set_visible(!title.is_empty());
+        let detail = match title.is_empty() {
+            true => detail.to_string(),
+            false => format!("· {detail}"),
         };
-        let found = self.boxes.iter().find(|(id, _)| Some(*id) == chosen);
-        let Some((_, button)) = found.filter(|(_, button)| button.is_ancestor(row)) else {
-            return;
+        self.detail.set_text(&detail);
+        let carrying = self.root.has_css_class("carrying");
+        let esc = if carrying {
+            "cancel"
+        } else if filter.is_empty() {
+            "close"
+        } else {
+            "clear"
         };
-        let Some(bounds) = button.compute_bounds(row) else {
+        self.tell(chosen.is_some() && !carrying, esc);
+        let found = self.boxes.iter().find(|each| Some(each.id) == chosen);
+        self.seen.set(found.map(|each| &each.around));
+        if let Some(found) = found {
+            found.button.grab_focus();
+            let around = self.slide.span(&found.around);
+            if let Some((around, own)) = around.zip(self.slide.span(&found.button)) {
+                self.slide.see(around, own);
+            }
             return;
-        };
-        let adjustment = scrolled.hadjustment();
-        let left = f64::from(bounds.x());
-        let right = left + f64::from(bounds.width());
-        let (value, page) = (adjustment.value(), adjustment.page_size());
-        if left < value {
-            adjustment.set_value(left);
-        } else if right > value + page {
-            adjustment.set_value(right - page);
         }
+        if let Some(window) = self.root.root().and_downcast::<gtk::Window>() {
+            GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
+        }
+        let said = format!("{heading}. {detail}");
+        self.root
+            .announce(&said, gtk::AccessibleAnnouncementPriority::Medium);
     }
 
     fn picked(&self, x: f64, y: f64) -> Option<gtk::Widget> {
@@ -355,29 +572,71 @@ impl View {
         let widget = self.picked(x, y)?;
         self.boxes
             .iter()
-            .find(|(_, button)| {
-                &widget == button.upcast_ref::<gtk::Widget>() || widget.is_ancestor(button)
+            .find(|each| {
+                &widget == each.button.upcast_ref::<gtk::Widget>()
+                    || widget.is_ancestor(&each.button)
             })
-            .map(|(id, _)| *id)
+            .map(|each| each.id)
+    }
+
+    pub fn scrolls(&self) -> bool {
+        let along = self.slide.view().vadjustment();
+        along.upper() - along.page_size() >= 1.0
+    }
+
+    pub fn search_at(&self, x: f64, y: f64) -> bool {
+        let search = self.search.widget().upcast_ref::<gtk::Widget>();
+        let picked = self.picked(x, y);
+        picked.is_some_and(|picked| &picked == search || picked.is_ancestor(search))
     }
 
     pub fn target_at(&self, x: f64, y: f64) -> Option<Target> {
         let point = graphene::Point::new(x as f32, y as f32);
-        self.cells
+        let holds = |widget: &gtk::Widget| {
+            let bounds = widget.compute_bounds(&self.root);
+            bounds.is_some_and(|bounds| bounds.contains_point(&point))
+        };
+        if !holds(self.slide.widget().upcast_ref()) {
+            return None;
+        }
+        let place = self
+            .places
             .iter()
-            .find(|(_, cell)| {
-                cell.compute_bounds(&self.root)
-                    .is_some_and(|bounds| bounds.contains_point(&point))
-            })
-            .map(|(target, _)| target.clone())
+            .find(|each| holds(each.whole.upcast_ref()));
+        place.map(|place| place.target.clone())
     }
 
-    pub fn aim(&self, target: Option<&Target>, lifted: Option<i64>) {
-        for (each, cell) in &self.cells {
-            set(cell, "aimed", Some(each) == target);
+    pub fn lift(&self, id: i64, app: &str) {
+        let carried = line(app, "title");
+        carried.set_width_chars(LONGEST.min(app.chars().count() as i32));
+        carried.add_css_class("carried");
+        self.air.put(&carried, 0.0, 0.0);
+        self.root.add_css_class("carrying");
+        self.tell(false, "cancel");
+        for each in &self.boxes {
+            set(&each.button, "lifted", each.id == id);
         }
-        for (id, button) in &self.boxes {
-            set(button, "lifted", Some(*id) == lifted);
+    }
+
+    pub fn carry(&self, target: Option<&Target>, x: f64, y: f64) {
+        if let Some(carried) = self.air.first_child() {
+            self.air.move_(&carried, x + HAND, y + HAND);
+        }
+        for place in &self.places {
+            set(&place.screen, "aimed", Some(&place.target) == target);
+        }
+    }
+
+    pub fn let_go(&self) {
+        if let Some(carried) = self.air.first_child() {
+            self.air.remove(&carried);
+        }
+        self.root.remove_css_class("carrying");
+        for each in &self.boxes {
+            each.button.remove_css_class("lifted");
+        }
+        for place in &self.places {
+            place.screen.remove_css_class("aimed");
         }
     }
 }

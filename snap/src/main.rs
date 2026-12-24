@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use solanum_common::sway::{self, Fallible, GAP, Node, Rect, Sway, ZONES, Zone};
+use solanum_common::sway::{self, Fallible, GAP, Node, NodeType, Rect, Sway, ZONES, Zone};
 use solanum_common::words::t;
 use solanum_common::{log, run};
 
@@ -8,36 +8,39 @@ const PICK: &str = "/usr/lib/solanum/pick";
 
 fn usage() -> ExitCode {
     let names: Vec<&str> = ZONES.iter().map(|zone| zone.name).collect();
-    eprintln!("usage: solanum-snap menu|{}", names.join("|"));
+    eprintln!("usage: solanum-snap menu|{} [WINDOW]", names.join("|"));
     ExitCode::FAILURE
 }
 
-fn focused(node: &Node) -> Option<&Node> {
-    if node.focused && node.pid.is_some() {
-        return Some(node);
+fn found<'a>(node: &'a Node, home: Option<&'a str>, id: Option<i64>) -> Option<(i64, &'a str)> {
+    let wanted = id.map_or(node.focused, |id| node.id == id);
+    if wanted && node.pid.is_some() {
+        return Some((node.id, home?));
     }
-    node.nodes
-        .iter()
-        .chain(&node.floating_nodes)
-        .find_map(focused)
+    let home = match node.node_type {
+        NodeType::Workspace => node.name.as_deref(),
+        _ => home,
+    };
+    let mut children = node.nodes.iter().chain(&node.floating_nodes);
+    children.find_map(|child| found(child, home, id))
 }
 
-fn snap(zone: &str) -> Fallible<()> {
+fn snap(zone: &str, id: Option<i64>) -> Fallible<()> {
     let mut sway = Sway::connect()?;
     let tree = sway.tree()?;
-    let Some(window) = focused(&tree) else {
+    let Some((id, home)) = found(&tree, None, id) else {
         return Ok(());
     };
-    let id = window.id;
     let workspaces = sway.workspaces()?;
-    let Some(workspace) = workspaces.iter().find(|workspace| workspace.focused) else {
+    let Some(workspace) = workspaces.iter().find(|each| each.name == home) else {
         return Ok(());
     };
     let Some(area) = sway::zone(zone, Rect::from(workspace.rect), GAP) else {
         return Ok(());
     };
+    let home = home.replace('"', r#""'"'""#);
     sway.run(&format!(
-        "[con_id={id}] fullscreen disable, floating enable, resize set width {} px height {} px, move absolute position {} px {} px",
+        "[con_id={id}] fullscreen disable, floating enable, resize set width {} px height {} px, move absolute position {} px {} px, move --no-auto-back-and-forth container to workspace \"{home}\"",
         area.width, area.height, area.x, area.y
     ))
 }
@@ -65,7 +68,10 @@ fn pick() -> Option<&'static Zone> {
 fn main() -> ExitCode {
     log::start("snap");
     let mut args = std::env::args().skip(1);
-    let (Some(wanted), None) = (args.next(), args.next()) else {
+    let (Some(wanted), id, None) = (args.next(), args.next(), args.next()) else {
+        return usage();
+    };
+    let Ok(id) = id.map(|id| id.parse()).transpose() else {
         return usage();
     };
     let zone = if wanted == "menu" {
@@ -79,7 +85,7 @@ fn main() -> ExitCode {
             None => return usage(),
         }
     };
-    match snap(zone.name) {
+    match snap(zone.name, id) {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
             log::error(format_args!("{} can't be snapped: {error}", zone.name));

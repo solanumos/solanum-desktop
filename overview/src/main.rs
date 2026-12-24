@@ -1,9 +1,13 @@
+mod card;
 mod desk;
+mod taken;
 mod view;
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
+use desktop_shared::events;
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib, graphene};
@@ -11,20 +15,24 @@ use solanum_common::look::{self, Layer};
 use solanum_common::sway::{Fallible, Sway};
 use solanum_common::words::t;
 
+use card::Names;
 use desk::{Desk, Win};
-use view::{Act, Heard, Names, Target, View};
+use taken::{Press, Taken, aimed};
+use view::{Act, Heard, Target, View, place};
 
 const ID: &str = "org.solanumos.Overview";
 const DRAG: f64 = 10.0;
+const CUT: Duration = Duration::from_millis(100);
+const HERE: &str = "--no-auto-back-and-forth";
 
 fn quote(name: &str) -> String {
-    format!("\"{}\"", name.replace('\\', "\\\\").replace('"', "\\\""))
+    format!("\"{}\"", name.replace('"', r#""'"'""#))
 }
 
 fn workspace(target: &Target) -> String {
     match target {
-        Target::Number(number) => format!("workspace number {number}"),
-        Target::Name(name) => format!("workspace {}", quote(name)),
+        Target::Number(number) => format!("number {number}"),
+        Target::Name(name) => quote(name),
     }
 }
 
@@ -32,16 +40,23 @@ fn order(desk: &Desk) -> Vec<&Win> {
     let mut all = Vec::new();
     for space in &desk.spaces {
         let mut windows: Vec<&Win> = space.windows.iter().collect();
-        windows.sort_by_key(|win| (win.area.y, win.area.x));
+        windows.sort_by_key(|win| (win.area.y, win.area.x * onward() as i32));
         all.extend(windows);
     }
     all.extend(&desk.hidden);
     all
 }
 
+fn onward() -> isize {
+    match gtk::Widget::default_direction() {
+        gtk::TextDirection::Rtl => -1,
+        _ => 1,
+    }
+}
+
 struct Overview {
     window: gtk::ApplicationWindow,
-    size: (i32, i32),
+    output: Option<String>,
     sway: RefCell<Sway>,
     names: RefCell<Names>,
     desk: RefCell<Desk>,
@@ -50,29 +65,31 @@ struct Overview {
     chosen: Cell<Option<i64>>,
     lifted: Cell<Option<(i64, f64, f64)>>,
     moving: Cell<bool>,
+    cut: Cell<Option<Instant>>,
+    held: Cell<(f64, f64)>,
+    late: Cell<bool>,
+    gone: Cell<bool>,
+    taken: OnceCell<Rc<Taken>>,
 }
 
 impl Overview {
     fn open(app: &gtk::Application) -> Fallible<Rc<Overview>> {
         let mut sway = Sway::connect()?;
         let desk = desk::read(&mut sway)?;
+        let output = desk.output.clone();
         let monitor = gdk::Display::default().and_then(|display| {
             display
                 .monitors()
                 .iter::<gdk::Monitor>()
                 .flatten()
-                .find(|monitor| monitor.connector().as_deref() == desk.output.as_deref())
-        });
-        let size = monitor.as_ref().map_or((1280, 720), |monitor| {
-            let area = monitor.geometry();
-            (area.width(), area.height())
+                .find(|monitor| monitor.connector().as_deref() == output.as_deref())
         });
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Overview", &[])));
         look::layer(&window, Layer::Overlay, monitor.as_ref());
         let overview = Rc::new(Overview {
             window,
-            size,
+            output,
             sway: RefCell::new(sway),
             names: RefCell::default(),
             chosen: Cell::new(desk.focused),
@@ -81,11 +98,52 @@ impl Overview {
             filter: RefCell::default(),
             lifted: Cell::default(),
             moving: Cell::new(false),
+            cut: Cell::default(),
+            held: Cell::default(),
+            late: Cell::new(false),
+            gone: Cell::new(false),
+            taken: OnceCell::new(),
         });
         overview.listen();
         overview.build();
         overview.window.present();
+        overview.follow();
         Ok(overview)
+    }
+
+    fn follow(self: &Rc<Self>) {
+        let weak = Rc::downgrade(self);
+        let wanted = events::more_than_a_title;
+        let heard =
+            events::follow(
+                &self.sway.borrow(),
+                &events::DESK,
+                wanted,
+                move |gone| match weak.upgrade() {
+                    Some(overview) if gone => overview.close(),
+                    Some(overview) => overview.refresh(),
+                    None => {}
+                },
+            );
+        if let Err(error) = heard {
+            log::warn(format_args!("Sway's windows couldn't be followed: {error}"));
+        }
+        let weak = Rc::downgrade(self);
+        glib::idle_add_local_once(move || {
+            if let Some(overview) = weak.upgrade() {
+                overview.refresh();
+            }
+        });
+    }
+
+    fn take(self: &Rc<Self>, keys: &gtk::EventControllerKey) {
+        let weak = Rc::downgrade(self);
+        let taken = Taken::over(&self.window, keys, move |command| {
+            if let Some(overview) = weak.upgrade() {
+                overview.obey(command);
+            }
+        });
+        let _ = self.taken.set(taken);
     }
 
     fn listen(self: &Rc<Self>) {
@@ -96,6 +154,7 @@ impl Overview {
             Some(overview) => overview.key(key, code, state),
             None => glib::Propagation::Proceed,
         });
+        self.take(&keys);
         self.window.add_controller(keys);
         let click = gtk::GestureClick::new();
         let weak = Rc::downgrade(self);
@@ -103,6 +162,7 @@ impl Overview {
             if let Some(overview) = weak.upgrade() {
                 match overview.target(x, y, None) {
                     Some(target) => overview.visit(&target),
+                    None if overview.searches(x, y) => {}
                     None => overview.close(),
                 }
             }
@@ -111,14 +171,16 @@ impl Overview {
         let flags =
             gtk::EventControllerScrollFlags::VERTICAL | gtk::EventControllerScrollFlags::DISCRETE;
         let scroll = gtk::EventControllerScroll::new(flags);
+        scroll.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
-        scroll.connect_scroll(move |_, _, dy| {
-            if let Some(overview) = weak.upgrade() {
+        scroll.connect_scroll(move |_, _, dy| match weak.upgrade() {
+            Some(overview) if !overview.scrolls() => {
                 if dy != 0.0 {
                     overview.step(if dy > 0.0 { 1 } else { -1 });
                 }
+                glib::Propagation::Stop
             }
-            glib::Propagation::Stop
+            _ => glib::Propagation::Proceed,
         });
         self.window.add_controller(scroll);
         self.window.add_controller(self.drag());
@@ -159,10 +221,22 @@ impl Overview {
                 }
                 overview.moving.set(true);
                 gesture.set_state(gtk::EventSequenceState::Claimed);
+                overview.lift(id);
+            } else if overview.held.get() == (dx, dy) {
+                return;
             }
+            overview.held.set((dx, dy));
             let target = overview.target(x + dx, y + dy, Some(id));
             if let Some(view) = overview.view.borrow().as_ref() {
-                view.aim(target.as_ref(), Some(id));
+                view.carry(target.as_ref(), x + dx, y + dy);
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_cancel(move |_, _| {
+            if let Some(overview) = weak.upgrade() {
+                let moved = overview.moving.get();
+                overview.cut.set(moved.then(Instant::now));
+                overview.put_back();
             }
         });
         let weak = Rc::downgrade(self);
@@ -170,20 +244,42 @@ impl Overview {
             let Some(overview) = weak.upgrade() else {
                 return;
             };
-            let Some((id, x, y)) = overview.lifted.take() else {
-                return;
-            };
-            if !overview.moving.replace(false) {
-                return;
-            }
-            if let Some(view) = overview.view.borrow().as_ref() {
-                view.aim(None, None);
-            }
-            if let Some(target) = overview.target(x + dx, y + dy, Some(id)) {
+            let carried = overview.lifted.get().filter(|_| overview.moving.get());
+            let dropped = carried.and_then(|(id, x, y)| {
+                let target = overview.target(x + dx, y + dy, Some(id))?;
+                Some((id, target))
+            });
+            overview.put_back();
+            if let Some((id, target)) = dropped {
                 overview.send(id, &target);
             }
         });
         drag
+    }
+
+    fn put_back(self: &Rc<Self>) {
+        self.lifted.set(None);
+        if self.moving.replace(false) {
+            if let Some(view) = self.view.borrow().as_ref() {
+                view.let_go();
+            }
+            self.mark();
+        }
+        if self.late.take() {
+            self.refresh();
+        }
+    }
+
+    fn lift(&self, id: i64) {
+        let desk = self.desk.borrow();
+        let all = order(&desk);
+        let Some(win) = all.into_iter().find(|win| win.id == id) else {
+            return;
+        };
+        let app = self.names.borrow_mut().of(win).app;
+        if let Some(view) = self.view.borrow().as_ref() {
+            view.lift(id, &app);
+        }
     }
 
     fn inside(&self, x: f64, y: f64) -> Option<(f64, f64)> {
@@ -192,6 +288,16 @@ impl Overview {
         let point = graphene::Point::new(x as f32, y as f32);
         let point = self.window.compute_point(root, &point)?;
         Some((f64::from(point.x()), f64::from(point.y())))
+    }
+
+    fn scrolls(&self) -> bool {
+        self.view.borrow().as_ref().is_some_and(View::scrolls)
+    }
+
+    fn searches(&self, x: f64, y: f64) -> bool {
+        let view = self.view.borrow();
+        let at = self.inside(x, y).zip(view.as_ref());
+        at.is_some_and(|((x, y), view)| view.search_at(x, y))
     }
 
     fn target(&self, x: f64, y: f64, lifted: Option<i64>) -> Option<Target> {
@@ -212,25 +318,57 @@ impl Overview {
                 match act {
                     Act::Go(id) => overview.go(id),
                     Act::Visit(target) => overview.visit(&target),
+                    Act::Search(text) => {
+                        overview.filter.replace(text);
+                        overview.mark();
+                    }
                 }
             }
         });
         let view = View::build(
+            &self.window,
+            self.output.as_deref(),
             &self.desk.borrow(),
             &mut self.names.borrow_mut(),
-            self.size,
             &heard,
         );
-        self.window.set_child(Some(&view.root));
         *self.view.borrow_mut() = Some(view);
         self.mark();
     }
 
     fn refresh(self: &Rc<Self>) {
-        match desk::read(&mut self.sway.borrow_mut()) {
-            Ok(desk) => *self.desk.borrow_mut() = desk,
-            Err(error) => log::warn(format_args!("Sway's windows couldn't be read: {error}")),
+        if self.gone.get() {
+            return;
         }
+        if self.lifted.get().is_some() {
+            self.late.set(true);
+            return;
+        }
+        let desk = match desk::read(&mut self.sway.borrow_mut()) {
+            Ok(desk) => desk,
+            Err(error) => {
+                log::warn(format_args!("Sway's windows couldn't be read: {error}"));
+                return;
+            }
+        };
+        if *self.desk.borrow() == desk {
+            return;
+        }
+        let here = self.output.as_ref();
+        if here.is_some_and(|here| !desk.screens.contains_key(here)) {
+            return;
+        }
+        let was = self.shown();
+        let marked = self.current(&was);
+        let opened = desk.focused.filter(|id| !self.desk.borrow().has(*id));
+        *self.desk.borrow_mut() = desk;
+        let now = self.shown();
+        let next = marked.filter(|id| !now.contains(id)).and_then(|marked| {
+            let at = was.iter().position(|id| *id == marked)?;
+            let near = was[at..].iter().chain(was[..at].iter().rev());
+            near.copied().find(|id| now.contains(id))
+        });
+        self.chosen.set(opened.or(next).or(self.chosen.get()));
         self.build();
     }
 
@@ -244,7 +382,7 @@ impl Overview {
             .into_iter()
             .filter(|win| {
                 let place = desk.space_of(win.id).map_or(&hidden, |space| &space.name);
-                let name = names.of(&win.app).0;
+                let name = names.of(win).app;
                 let text = format!("{} {} {name} {place}", win.title, win.app).to_lowercase();
                 words.iter().all(|word| text.contains(word))
             })
@@ -264,28 +402,20 @@ impl Overview {
         let filter = self.filter.borrow();
         let all = order(&desk);
         let found = all.iter().find(|win| Some(win.id) == current);
-        let heading = match found {
-            Some(win) => win.title.clone(),
-            None if all.is_empty() => t("No windows are open", &[]),
-            None if !filter.is_empty() => t("Nothing matches %s", &[&*filter]),
+        let told = found.map(|win| self.names.borrow_mut().of(win));
+        let (heading, title) = match told {
+            Some(told) => (told.app, told.title),
+            None if all.is_empty() => (t("No windows are open", &[]), String::new()),
+            None if filter.is_empty() => Default::default(),
+            None => (t("Nothing matches %s", &[&*filter]), String::new()),
+        };
+        let detail = match found {
+            Some(win) => place(win, &desk),
+            None if !filter.is_empty() => t("Press Esc to clear the search", &[]),
             None => String::new(),
         };
-        let mut parts = Vec::new();
-        if let Some(win) = found {
-            parts.push(self.names.borrow_mut().of(&win.app).0);
-            parts.push(match desk.space_of(win.id) {
-                Some(space) if desk.several() => {
-                    t("Workspace %s on %s", &[&space.name, &space.output])
-                }
-                Some(space) => t("Workspace %s", &[&space.name]),
-                None => t("Hidden", &[]),
-            });
-            if !filter.is_empty() {
-                parts.push(t("Filter: %s", &[&*filter]));
-            }
-        }
         if let Some(view) = self.view.borrow().as_ref() {
-            view.mark(current, &shown, &heading, &parts.join(" · "));
+            view.mark(current, &shown, &filter, [&heading, &title, &detail]);
         }
     }
 
@@ -361,6 +491,7 @@ impl Overview {
             | gdk::ModifierType::ALT_MASK
             | gdk::ModifierType::SUPER_MASK
             | gdk::ModifierType::META_MASK;
+        let cut = self.cut.take().is_some_and(|at| at.elapsed() < CUT);
         let shown = self.shown();
         let current = self.current(&shown);
         let digit = key
@@ -374,12 +505,16 @@ impl Overview {
                     self.send(id, &Target::Number(number));
                 }
             }
-            gdk::Key::Left | gdk::Key::ISO_Left_Tab => self.step(-1),
-            gdk::Key::Right | gdk::Key::Tab => self.step(1),
+            gdk::Key::Left => self.step(-onward()),
+            gdk::Key::Right => self.step(onward()),
+            gdk::Key::ISO_Left_Tab => self.step(-1),
+            gdk::Key::Tab => self.step(1),
             gdk::Key::Home => self.step(isize::MIN),
             gdk::Key::End => self.step(isize::MAX),
             gdk::Key::Up => self.climb(-1),
             gdk::Key::Down => self.climb(1),
+            _ if self.passed(key, code, state) => {}
+            gdk::Key::Escape if self.moving.get() || cut => self.put_back(),
             gdk::Key::Escape if !self.filter.borrow().is_empty() => {
                 self.filter.borrow_mut().clear();
                 self.mark();
@@ -410,6 +545,35 @@ impl Overview {
         glib::Propagation::Stop
     }
 
+    fn passed(&self, key: gdk::Key, code: u32, state: gdk::ModifierType) -> bool {
+        let Some(taken) = self.taken.get() else {
+            return false;
+        };
+        match taken.press(&WidgetExt::display(&self.window), key, code, state) {
+            Press::Own => return false,
+            Press::Bound(Some(command)) => self.obey(&command),
+            Press::Bound(None) | Press::Again => {}
+        }
+        true
+    }
+
+    fn obey(&self, command: &str) {
+        let words: Vec<&str> = command.split_whitespace().collect();
+        let marked = self.current(&self.shown());
+        match (&words[..], aimed(command), marked) {
+            (["focus", "left"], ..) => self.step(-onward()),
+            (["focus", "right"], ..) => self.step(onward()),
+            (["focus", "up"], ..) => self.climb(-1),
+            (["focus", "down"], ..) => self.climb(1),
+            (["exec", "solanum-hide" | "solanum-snap", _], _, Some(id)) => {
+                self.run(&format!("{command} {id}"));
+            }
+            (_, Some(act), Some(id)) => self.run(&format!("[con_id={id}] {act}")),
+            (_, Some(_), None) => {}
+            _ => self.run(command),
+        }
+    }
+
     fn run(&self, command: &str) {
         if let Err(error) = self.sway.borrow_mut().run(command) {
             log::warn(format_args!("{command}: {error}"));
@@ -422,26 +586,32 @@ impl Overview {
     }
 
     fn visit(&self, target: &Target) {
-        self.run(&workspace(target));
+        self.run(&format!("workspace {HERE} {}", workspace(target)));
         self.close();
     }
 
     fn send(self: &Rc<Self>, id: i64, target: &Target) {
         self.run(&format!(
-            "[con_id={id}] move container to {}",
+            "[con_id={id}] move {HERE} container to workspace {}",
             workspace(target)
         ));
         self.chosen.set(Some(id));
         self.refresh();
+        self.mark();
     }
 
     fn close(&self) {
+        self.gone.set(true);
+        self.lifted.set(None);
+        self.moving.set(false);
+        self.late.set(false);
         self.window.destroy();
     }
 }
 
 fn main() -> glib::ExitCode {
     log::start("overview");
+    desktop_renderer::choose();
     let app = gtk::Application::builder().application_id(ID).build();
     look::start(&app, "overview");
     let open: RefCell<Option<Rc<Overview>>> = RefCell::default();
