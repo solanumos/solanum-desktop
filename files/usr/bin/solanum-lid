@@ -2,13 +2,24 @@
 set -euo pipefail
 
 panel='^(eDP|LVDS|DSI)-'
-outputs="$(swaymsg -t get_outputs)"
+locks() {
+  [[ ! -e $HOME/.config/solanum/sway/lid.conf && $(solanum-idle print 2>/dev/null) == *"before-sleep solanum-lock"* ]]
+}
+
 case "${1:-}" in
   shut)
-    jq -e --arg panel "$panel" 'any(.[]; .active and (.name | test($panel) | not))' <<<"$outputs" >/dev/null || exit 0
+    outputs="$(swaymsg -t get_outputs)"
+    if ! jq -e --arg panel "$panel" 'any(.[]; .active and (.name | test($panel) | not))' <<<"$outputs" >/dev/null; then
+      locks || exit 0
+      exec solanum-lock
+    fi
+    outputs="$(jq 'map(select(.active))' <<<"$outputs")"
     action=disable
     ;;
-  open) action=enable ;;
+  open)
+    outputs="$(swaymsg -t get_outputs)"
+    action=enable
+    ;;
   *)
     echo "usage: solanum-lid shut|open" >&2
     exit 1
