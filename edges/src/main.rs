@@ -9,7 +9,9 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use solanum_common::pixels::{self, Act, Canvas, Input, Place, Program, Screen, Sender, Surface};
+use solanum_common::pixels::{
+    self, Act, Canvas, Edge, Input, Place, Program, Screen, Sender, Surface,
+};
 use solanum_common::sway::ipc::{WindowChange, WorkspaceChange};
 use solanum_common::sway::{
     self, Event, EventType, Fallible, GAP, Node, NodeType, Rect, Sway, Workspace,
@@ -136,6 +138,12 @@ fn listen(sway: &Sway, shared: &Arc<Mutex<Inbox>>) -> Fallible<()> {
     Ok(())
 }
 
+struct Wait {
+    until: Option<Instant>,
+    pause: Duration,
+    rest: Duration,
+}
+
 struct Edges {
     sway: Sway,
     settings: Settings,
@@ -148,9 +156,7 @@ struct Edges {
     resting: Option<(String, Corner)>,
     dwell: Option<(Instant, String, Corner)>,
     settle: Option<Instant>,
-    away: Option<Instant>,
-    pause: Duration,
-    rest: Duration,
+    waits: HashMap<(String, Edge), Wait>,
     drawn: Option<Instant>,
     back: HashMap<String, String>,
     count: usize,
@@ -177,9 +183,7 @@ impl Edges {
             resting: None,
             dwell: None,
             settle: None,
-            away: None,
-            pause: BACK,
-            rest: BACK,
+            waits: HashMap::new(),
             drawn: None,
             back: HashMap::new(),
             count: 0,
@@ -236,9 +240,7 @@ impl Edges {
             return Ok(false);
         }
         let now = view(&tree, &self.sway.workspaces()?);
-        self.pause = BACK;
-        self.rest = BACK;
-        let back = self.away.take().is_some();
+        let back = self.waits.drain().any(|(_, wait)| wait.until.is_some());
         let changed = now != self.view;
         self.view = now;
         Ok(changed || back)
@@ -344,36 +346,45 @@ impl Edges {
             }
             self.resting = Some((screen, corner));
         }
-        if self.away.take_if(|at| *at <= now).is_some() {
+        let waits = self.waits.values_mut();
+        let back = waits.filter_map(|wait| wait.until.take_if(|at| *at <= now));
+        if back.count() > 0 {
             return Act::QUIT;
         }
         Act::NONE
     }
 
-    fn give_way(&mut self) -> Act {
+    fn give_way(&mut self, screen: String, edge: Edge) -> Act {
         let resting = self.drawn.is_some_and(|at| at.elapsed() < FRESH);
-        let wait = if resting {
-            (self.rest * 2).min(LONGEST_REST)
+        let wait = self.waits.entry((screen, edge)).or_insert(Wait {
+            until: None,
+            pause: BACK,
+            rest: BACK,
+        });
+        if resting {
+            wait.rest = (wait.rest * 2).min(LONGEST_REST);
         } else {
-            self.pause
-        };
-        if !resting {
-            self.pause = (self.pause * 2).min(LONGEST);
+            wait.rest = wait.pause;
+            wait.pause = (wait.pause * 2).min(LONGEST);
         }
-        self.rest = wait;
-        self.away = Some(Instant::now() + wait);
+        wait.until = Some(Instant::now() + wait.rest);
         Act::QUIT
     }
 
+    fn away(&self, screen: &str, spot: &Spot) -> bool {
+        self.waits.iter().any(|((name, edge), wait)| {
+            name == screen
+                && matches!(spot, Spot::Strip(met, _) if met == edge)
+                && wait.until.is_some()
+        })
+    }
+
     fn timed(&self, act: Act) -> Act {
-        let next = [
-            self.dwell.as_ref().map(|(at, ..)| *at),
-            self.settle,
-            self.away,
-        ]
-        .into_iter()
-        .flatten()
-        .min();
+        let next = [self.dwell.as_ref().map(|(at, ..)| *at), self.settle]
+            .into_iter()
+            .chain(self.waits.values().map(|wait| wait.until))
+            .flatten()
+            .min();
         match next {
             Some(at) => act.after(at.saturating_duration_since(Instant::now())),
             None => act,
@@ -389,7 +400,7 @@ impl Edges {
             return Ok(());
         }
         let (program, args): (&str, &[&str]) = match action {
-            Action::Desktop => return self.desktop(screen),
+            Action::Desktop => return self.desktop(screen, corner),
             Action::Launcher => ("solanum-launcher", &["apps"]),
             Action::Lock => ("solanum-lock", &[]),
             Action::Notifications => ("/usr/lib/solanum/bar/notifications", &["pick"]),
@@ -398,7 +409,7 @@ impl Edges {
         Ok(run::detach(program, args)?)
     }
 
-    fn desktop(&mut self, output: &str) -> Fallible<()> {
+    fn desktop(&mut self, output: &str, corner: Corner) -> Fallible<()> {
         let tree = self.sway.tree()?;
         let workspaces = self.sway.workspaces()?;
         let Some(here) = workspaces
@@ -407,23 +418,41 @@ impl Edges {
         else {
             return Ok(());
         };
-        let empty = named(&tree, &here.name).is_none_or(|node| children(node).next().is_none());
-        if !empty {
+        let empty =
+            named(&tree, &here.name).is_none_or(|node| children(node).all(|window| window.sticky));
+        let workspace = if empty {
+            let back = self.back.remove(output);
+            let back = workspaces
+                .iter()
+                .find(|each| Some(&each.name) == back.as_ref());
+            match back {
+                Some(back) if back.num >= 0 => format!("number {}", back.num),
+                Some(back) => quote(&back.name),
+                None => return Ok(()),
+            }
+        } else {
             self.back.insert(output.to_string(), here.name.clone());
             let free =
                 (1..).find(|number| workspaces.iter().all(|workspace| workspace.num != *number));
-            let free = free.unwrap_or(1);
-            return self.sway.run(&format!(
-                "focus output {}; workspace number {free}",
-                quote(output)
-            ));
-        }
-        match self.back.remove(output) {
-            Some(back) if workspaces.iter().any(|workspace| workspace.name == back) => {
-                self.sway.run(&format!("workspace {}", quote(&back)))
-            }
-            _ => Ok(()),
-        }
+            format!("number {}", free.unwrap_or(1))
+        };
+        let areas = || {
+            self.screens
+                .iter()
+                .map(|screen| (&screen.name, screen.area))
+        };
+        let Some((_, area)) = areas().find(|(name, _)| *name == output) else {
+            return Ok(());
+        };
+        let left = areas().map(|(_, area)| area.x).min().unwrap_or(0);
+        let top = areas().map(|(_, area)| area.y).min().unwrap_or(0);
+        let (x, y) = corner.origin(area);
+        self.sway.run(&format!(
+            "focus output {}; workspace {workspace}; seat - cursor set {} {}",
+            quote(output),
+            x - left,
+            y - top
+        ))
     }
 
     fn entered(&mut self, place: &Place, x: f64, y: f64) -> Fallible<Act> {
@@ -443,12 +472,9 @@ impl Edges {
         };
         let (left, top) = spot.origin(screen.area);
         let (x, y) = (left + x.floor() as i32, top + y.floor() as i32);
-        let (outer, zone) = match spot {
-            Spot::Strip(edge) => (
-                spots::outer(edge, screen, &self.screens, x, y),
-                spots::zone(edge, screen.area, x, y, self.settings.top),
-            ),
-            Spot::Corner(corner) => (true, corner.zone()),
+        let zone = match spot {
+            Spot::Strip(edge, _) => spots::zone(edge, screen.area, x, y, self.settings.top),
+            Spot::Corner(corner) => corner.zone(),
         };
         let output = screen.name.clone();
         let corner = self.spots[&output].iter().find_map(|spot| match *spot {
@@ -460,15 +486,18 @@ impl Edges {
         let area = screen.area;
         let tree = self.sway.tree()?;
         let window = focused(&tree)
-            .filter(|window| outer && self.dropped(window, spot, area, x, y))
+            .filter(|window| self.dropped(window, spot, area, x, y))
             .map(|window| window.id);
-        let strip = matches!(spot, Spot::Strip(_)) && corner.is_none();
+        let strip = match spot {
+            Spot::Strip(edge, _) if corner.is_none() => Some(edge),
+            _ => None,
+        };
         self.arrive(corner, window.is_some());
         let Some(id) = window else {
             self.remember(&tree);
-            return Ok(if strip { self.give_way() } else { Act::NONE });
+            return Ok(strip.map_or(Act::NONE, |edge| self.give_way(output, edge)));
         };
-        self.pause = BACK;
+        self.waits.values_mut().for_each(|wait| wait.pause = BACK);
         self.snap(id, zone, &output)?;
         let tree = self.sway.tree()?;
         self.remember(&tree);
@@ -478,11 +507,12 @@ impl Edges {
     fn surfaces(&mut self, screen: &Screen, screens: &[Screen]) -> Vec<Surface> {
         self.screens = screens.to_vec();
         let full = self.view.full.contains(&screen.name);
-        let mut spots = if self.view.floating && !full && self.away.is_none() {
+        let mut spots = if self.view.floating && !full {
             spots::strips(screen, screens)
         } else {
             Vec::new()
         };
+        spots.retain(|spot| !self.away(&screen.name, spot));
         let settings = &self.settings;
         spots.extend(spots::corners(screen, screens, |corner| {
             settings.action(corner).is_some() && (!full || settings.full_screen)
