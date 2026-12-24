@@ -192,10 +192,9 @@ fn win(node: &Node) -> Win {
         .flat_map(|name| name.chars())
         .map(|c| if c.is_control() { ' ' } else { c })
         .collect();
-    let nameless = title.trim().is_empty();
     Win {
         id: node.id,
-        title: if nameless { app.clone() } else { title },
+        title,
         app,
         area: area(&node.rect),
     }

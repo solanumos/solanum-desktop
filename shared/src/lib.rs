@@ -1,3 +1,4 @@
+pub mod apps;
 pub mod chord;
 pub mod events;
 pub mod search;

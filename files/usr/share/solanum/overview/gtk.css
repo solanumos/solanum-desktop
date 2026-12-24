@@ -54,21 +54,28 @@ label.number {
   box-shadow: inset 0 0 0 2px var(--ink);
 }
 
-box.strip {
-  min-height: 28px;
+label.quiet {
+  color: var(--soft);
+}
+
+label.name {
+  padding: 0 4px;
+  color: var(--soft);
+}
+
+label.name.title {
   padding: 0 8px;
 }
 
-box.strip.narrow {
-  padding: 0;
+label.title.large {
+  font-size: 24.75pt;
 }
 
-box.strip image {
-  filter: grayscale(1);
+box.card label.detail {
+  margin: 0 8px;
 }
 
-button.window,
-button.window:hover {
+button.window {
   margin: 0;
   padding: 1px;
   border: none;
@@ -78,28 +85,22 @@ button.window:hover {
   transform: none;
 }
 
-button.window:focus-visible {
-  outline: none;
+button.window:hover {
+  background-color: var(--dim);
+  color: var(--ink);
   box-shadow: inset 0 0 0 1px var(--soft);
 }
 
-button.window box.strip {
-  box-shadow: inset 0 -1px 0 0 var(--line);
+button.window:hover label.name {
+  color: var(--ink);
 }
 
-button.window.low box.strip,
-button.window.kept box.strip {
-  min-height: 0;
-  box-shadow: none;
+button.window:focus-visible {
+  outline: none;
 }
 
 button.window.floats {
   box-shadow: inset 0 0 0 1px var(--soft), 0 0 0 4px var(--raise);
-}
-
-button.window:hover:not(.kept) box.strip,
-button.window.kept:hover {
-  background-color: var(--dim);
 }
 
 window > overlay:not(.carrying) button.window.chosen {
@@ -110,13 +111,11 @@ window > overlay:not(.carrying) button.window.chosen.floats {
   box-shadow: inset 0 0 0 2px var(--ink), 0 0 0 4px var(--raise);
 }
 
-window > overlay:not(.carrying) button.window.chosen:not(.kept):not(.low) box.strip,
-window > overlay:not(.carrying) button.window.chosen.kept,
-window > overlay:not(.carrying) button.window.chosen.low,
-box.strip.carried {
+window > overlay:not(.carrying) button.window.chosen label.name,
+window > overlay:not(.carrying) button.window.chosen.whole,
+label.carried {
   background-color: var(--ink);
   color: var(--paper);
-  box-shadow: none;
 }
 
 button.window.dim,
@@ -124,20 +123,18 @@ button.window.lifted {
   box-shadow: inset 0 0 0 1px var(--line);
 }
 
-button.window.dim box.strip,
-button.window.lifted:not(.kept) box.strip,
-button.window.lifted.kept {
-  background-color: transparent;
-  color: var(--soft);
+button.window.dim label.name,
+button.window.lifted label.name {
+  opacity: 0.5;
 }
 
-button.window.dim image,
-button.window.lifted image {
-  color: var(--ink);
-  opacity: 0.64;
+button.window.dim label.detail,
+button.window.lifted label.detail {
+  opacity: 0;
 }
 
-box.strip.carried {
+label.carried {
+  padding: 4px 12px;
   box-shadow: 0 0 0 4px var(--paper);
 }
 
