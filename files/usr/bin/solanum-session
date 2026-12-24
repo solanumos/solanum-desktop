@@ -12,7 +12,7 @@ log="$state/session/sway.log"
 mkdir -p "$state/session"
 [[ -e $state/theme ]] || ln -sfn /usr/share/solanum/theme "$state/theme"
 [[ ! -f $log ]] || mv -f "$log" "$log.1"
-(umask 077 && : >"$log")
+(umask 077 && : >"$log") || log="$XDG_RUNTIME_DIR/sway.log"
 flags=()
 [[ ! -d /sys/module/nvidia ]] || flags+=(--unsupported-gpu)
 trap : TERM HUP
