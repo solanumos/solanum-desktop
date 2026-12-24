@@ -1,11 +1,11 @@
-use std::fs::{self, File, OpenOptions};
-use std::io::{self, Read, Seek, SeekFrom, Write};
+use std::fs;
+use std::io;
 use std::path::{Path, PathBuf};
 
 use desktop_shared::chord::base;
-use solanum_common::paths;
 use solanum_common::run::Limit;
 use solanum_common::sway::Binding;
+use solanum_common::{fs as atomic, paths};
 
 pub const MODE: &str = "solanum-keys";
 
@@ -215,29 +215,22 @@ fn unbind(binding: &Binding) -> (String, String) {
     (format!("{kind}{flags} {keys}"), flags)
 }
 
-fn ended(file: &mut File) -> io::Result<bool> {
-    if file.metadata()?.len() == 0 {
-        return Ok(true);
-    }
-    let mut last = [0];
-    file.seek(SeekFrom::End(-1))?;
-    file.read_exact(&mut last)?;
-    Ok(last == *b"\n")
-}
-
 pub fn save(binding: &Binding, chord: &str) -> io::Result<()> {
     let folder = paths::yours("sway");
     fs::create_dir_all(&folder)?;
-    let mut file = OpenOptions::new()
-        .create(true)
-        .read(true)
-        .append(true)
-        .open(folder.join("keys.conf"))?;
-    let start = if ended(&mut file)? { "" } else { "\n" };
+    let file = folder.join("keys.conf");
+    let mut text = match fs::read(&file) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
+        read => read?,
+    };
+    if text.last().is_some_and(|last| *last != b'\n') {
+        text.push(b'\n');
+    }
     let (unbind, flags) = unbind(binding);
     let block = format!(
-        "{start}{unbind}\n#: {}\nbindsym --no-warn{flags} {chord} {}\n",
+        "{unbind}\n#: {}\nbindsym --no-warn{flags} {chord} {}\n",
         binding.name, binding.command
     );
-    file.write_all(block.as_bytes())
+    text.extend_from_slice(block.as_bytes());
+    atomic::write(&file, &text)
 }

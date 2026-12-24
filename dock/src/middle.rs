@@ -21,6 +21,7 @@ mod imp {
     #[derive(Default)]
     pub struct Middle {
         pub(super) spot: Cell<Option<i32>>,
+        tallest: Cell<i32>,
     }
 
     #[glib::object_subclass]
@@ -47,13 +48,13 @@ mod imp {
                 return (0, 0, -1, -1);
             };
             let (least, usual, ..) = child.measure(way, -1);
-            let named = child.next_sibling().is_some();
-            let more = if named && way == gtk::Orientation::Vertical {
-                ABOVE + Sizes::on(0).text(NAME)
-            } else {
-                0
-            };
-            (least + more, usual + more, -1, -1)
+            if way == gtk::Orientation::Horizontal || child.next_sibling().is_none() {
+                return (least, usual, -1, -1);
+            }
+            let tall = usual + ABOVE + Sizes::on(0).text(NAME);
+            let tall = tall.max(self.tallest.get());
+            self.tallest.set(tall);
+            (tall, tall, -1, -1)
         }
 
         fn allocate(&self, widget: &gtk::Widget, width: i32, height: i32, _: i32) {
