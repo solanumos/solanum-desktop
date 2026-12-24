@@ -281,6 +281,7 @@ impl Bar {
         for (tile, app) in self.tiles.borrow().iter().zip(apps) {
             tile.update(app);
         }
+        self.row.set_visible(!apps.is_empty());
     }
 
     fn clear(&self) {
