@@ -37,4 +37,5 @@ if ((status != 0 && SECONDS - started < 60)) && [[ -t 0 ]]; then
   } >&0
   read -r
 fi
+((status != 1)) || status=2
 exit "$status"
