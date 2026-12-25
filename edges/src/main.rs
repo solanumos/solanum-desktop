@@ -160,10 +160,11 @@ struct Edges {
     drawn: Option<Instant>,
     back: HashMap<String, String>,
     count: usize,
+    connected: usize,
 }
 
-fn lid() {
-    if let Err(error) = run::detach("solanum-lid", &["screens"]) {
+fn lid(verb: &str) {
+    if let Err(error) = run::detach("solanum-lid", &[verb]) {
         log::warn(format_args!("solanum-lid can't run: {error}"));
     }
 }
@@ -193,9 +194,11 @@ impl Edges {
             drawn: None,
             back: HashMap::new(),
             count: 0,
+            connected: 0,
         };
         let tree = edges.sway.tree()?;
         edges.count = tree.nodes.len();
+        edges.connected = edges.sway.outputs().map_or(0, |screens| screens.len());
         edges.remember(&tree);
         edges.view = view(&tree, &edges.sway.workspaces()?);
         Ok(edges)
@@ -238,7 +241,7 @@ impl Edges {
             return Ok(false);
         }
         if events.iter().any(|event| matches!(event, Event::Output(_))) {
-            lid();
+            lid(if self.unlit() { "dark" } else { "screens" });
         }
         let tree = self.sway.tree()?;
         self.keys_back(&tree)?;
@@ -265,6 +268,14 @@ impl Edges {
                 Act::NONE
             }
         }
+    }
+
+    fn unlit(&mut self) -> bool {
+        let Ok(screens) = self.sway.outputs() else {
+            return false;
+        };
+        let fewer = screens.len() < std::mem::replace(&mut self.connected, screens.len());
+        fewer && !screens.iter().any(|screen| screen.active)
     }
 
     fn keys_back(&mut self, tree: &Node) -> Fallible<()> {
@@ -607,7 +618,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
-    lid();
+    lid("screens");
     let edges = Rc::new(RefCell::new(edges));
     loop {
         if let Err(error) = pixels::layers("solanum-edges", Loop(Rc::clone(&edges))) {
