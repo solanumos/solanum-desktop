@@ -1,6 +1,6 @@
 use std::process::ExitCode;
 
-use solanum_common::sway::{self, Fallible, GAP, Node, NodeType, Rect, Sway, ZONES, Zone};
+use solanum_common::sway::{self, Fallible, Node, NodeType, Rect, Sway, ZONES, Zone};
 use solanum_common::words::t;
 use solanum_common::{log, run};
 
@@ -35,7 +35,13 @@ fn snap(zone: &str, id: Option<i64>) -> Fallible<()> {
     let Some(workspace) = workspaces.iter().find(|each| each.name == home) else {
         return Ok(());
     };
-    let Some(area) = sway::zone(zone, Rect::from(workspace.rect), GAP) else {
+    let outputs = sway.outputs()?;
+    let Some(screen) = outputs.iter().find(|each| each.name == workspace.output) else {
+        return Ok(());
+    };
+    let room = Rect::from(workspace.rect);
+    let gap = solanum_snap::gap(room, Rect::from(screen.rect));
+    let Some(area) = sway::zone(zone, room, gap) else {
         return Ok(());
     };
     let home = home.replace('"', r#""'"'""#);

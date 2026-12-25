@@ -932,6 +932,7 @@ name = "solanum-edges"
 version = "0.1.0"
 dependencies = [
  "solanum-common",
+ "solanum-snap",
 ]
 
 [[package]]

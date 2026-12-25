@@ -14,7 +14,7 @@ use solanum_common::pixels::{
 };
 use solanum_common::sway::ipc::{WindowChange, WorkspaceChange};
 use solanum_common::sway::{
-    self, Event, EventType, Fallible, GAP, Node, NodeType, Rect, Sway, Workspace,
+    self, Event, EventType, Fallible, Node, NodeType, Rect, Sway, Workspace,
 };
 use solanum_common::{log, run};
 
@@ -312,7 +312,13 @@ impl Edges {
         else {
             return Ok(());
         };
-        let Some(area) = sway::zone(zone, Rect::from(workspace.rect), GAP) else {
+        let outputs = self.sway.outputs()?;
+        let Some(screen) = outputs.iter().find(|each| each.name == output) else {
+            return Ok(());
+        };
+        let room = Rect::from(workspace.rect);
+        let gap = solanum_snap::gap(room, Rect::from(screen.rect));
+        let Some(area) = sway::zone(zone, room, gap) else {
             return Ok(());
         };
         self.sway.run(&format!(
