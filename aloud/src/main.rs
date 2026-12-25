@@ -66,7 +66,7 @@ impl Menu {
         nothing.add_css_class("help");
         nothing.set_xalign(0.0);
         nothing.set_wrap(true);
-        list.set_placeholder(Some(&nothing));
+        nothing.set_visible(false);
         let scrolled = gtk::ScrolledWindow::builder()
             .child(&list)
             .hscrollbar_policy(gtk::PolicyType::Never)
@@ -78,6 +78,7 @@ impl Menu {
             whole.append(&entry);
         } else {
             whole.append(search.widget());
+            whole.append(&nothing);
             whole.append(&scrolled);
         }
         window.set_child(Some(&whole));
@@ -168,6 +169,8 @@ impl Menu {
         self.search.show(&filter);
         let none = found.is_empty();
         self.found.replace(found);
+        self.nothing.set_visible(none);
+        self.scrolled.set_visible(!none);
         if none {
             let said = match filter.is_empty() {
                 true => t("There's nothing here", &[]),
