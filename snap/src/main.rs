@@ -51,7 +51,7 @@ fn pick() -> Option<&'static Zone> {
     list.push('\n');
     let picked = match run::Limit::secs(600)
         .feed(list)
-        .capture(PICK, &[t("layouts", &[])])
+        .capture(PICK, &[t("place the window", &[])])
     {
         Ok(picked) if picked.ok() => picked.text(),
         Ok(_) => return None,
