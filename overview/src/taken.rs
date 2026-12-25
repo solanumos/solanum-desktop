@@ -46,6 +46,20 @@ pub fn aimed(command: &str) -> Option<&str> {
     ACTS.contains(&first).then_some(command)
 }
 
+fn give_back(window: &gtk::ApplicationWindow) {
+    let Some(child) = window.child() else {
+        return;
+    };
+    let weak = window.downgrade();
+    child.connect_unmap(move |_| {
+        let going = weak.upgrade().filter(|window| !window.is_mapped());
+        let surface = going.and_then(|window| window.surface());
+        if let Some(surface) = surface.and_downcast::<gdk::Toplevel>() {
+            surface.restore_system_shortcuts();
+        }
+    });
+}
+
 impl Taken {
     pub fn over(
         window: &gtk::ApplicationWindow,
@@ -60,14 +74,11 @@ impl Taken {
             after: RefCell::default(),
         });
         window.connect_map(|window| {
-            let Some(surface) = window.surface().and_downcast::<gdk::Toplevel>() else {
-                return;
-            };
-            surface.inhibit_system_shortcuts(None::<gdk::Event>);
-            if let Some(child) = window.child() {
-                child.connect_unmap(move |_| surface.restore_system_shortcuts());
+            if let Some(surface) = window.surface().and_downcast::<gdk::Toplevel>() {
+                surface.inhibit_system_shortcuts(None::<gdk::Event>);
             }
         });
+        window.connect_child_notify(give_back);
         let weak = Rc::downgrade(&taken);
         window.connect_unmap(move |_| {
             if let Some(taken) = weak.upgrade() {
