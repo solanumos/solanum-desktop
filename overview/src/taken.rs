@@ -60,8 +60,12 @@ impl Taken {
             after: RefCell::default(),
         });
         window.connect_map(|window| {
-            if let Some(surface) = window.surface().and_downcast::<gdk::Toplevel>() {
-                surface.inhibit_system_shortcuts(None::<gdk::Event>);
+            let Some(surface) = window.surface().and_downcast::<gdk::Toplevel>() else {
+                return;
+            };
+            surface.inhibit_system_shortcuts(None::<gdk::Event>);
+            if let Some(child) = window.child() {
+                child.connect_unmap(move |_| surface.restore_system_shortcuts());
             }
         });
         let weak = Rc::downgrade(&taken);
