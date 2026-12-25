@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::{Duration, Instant};
 
 use desktop_shared::chord::{self, Heard};
 use desktop_shared::search::Search;
@@ -7,7 +8,8 @@ use desktop_shared::{Sizes, events};
 use solanum_common::log;
 use solanum_common::look::gtk::prelude::*;
 use solanum_common::look::gtk::{self, gdk, glib, pango};
-use solanum_common::look::{self, Hints, Layer};
+use solanum_common::look::{self, Hints, Layer, Mark};
+use solanum_common::status::Status;
 use solanum_common::sway::ipc::WorkspaceChange;
 use solanum_common::sway::{self, Binding, Event, EventType, Fallible, Sway};
 use solanum_common::words::t;
@@ -26,6 +28,7 @@ const NAME: i32 = 32;
 const TITLE: i32 = 38;
 const TEXT: i32 = 63;
 const AHEAD: f64 = 36.0;
+const REPEATS: Duration = Duration::from_millis(1500);
 
 struct Item {
     binding: Binding,
@@ -33,16 +36,62 @@ struct Item {
     text: String,
 }
 
+impl Item {
+    fn new(binding: Binding) -> Item {
+        let group = groups::group(&binding);
+        let text = format!(
+            "{} {} {} {}",
+            binding.chord,
+            spoken(&binding.chord),
+            binding.name,
+            groups::name(group)
+        );
+        Item {
+            binding,
+            group,
+            text: text.to_lowercase(),
+        }
+    }
+
+    fn runs(&self) -> bool {
+        !self.binding.command.is_empty()
+    }
+
+    fn changes(&self) -> bool {
+        self.runs() && !groups::pointer(self.group) && self.binding.command != "mode default"
+    }
+
+    fn when(&self) -> String {
+        let release = self.binding.chord.ends_with(" (release)");
+        let told = [
+            release.then(|| t("Runs when you let go", &[])),
+            self.binding
+                .locked
+                .then(|| t("Works on the lock screen too", &[])),
+        ];
+        told.into_iter().flatten().collect::<Vec<_>>().join(". ")
+    }
+}
+
+#[derive(Clone, Copy, Default, PartialEq)]
+struct Told {
+    any: bool,
+    runs: bool,
+    changes: bool,
+    esc: &'static str,
+}
+
 pub struct Sheet {
     window: gtk::ApplicationWindow,
     sway: RefCell<Sway>,
-    items: Vec<Item>,
+    items: RefCell<Vec<Item>>,
     rows: Vec<(usize, gtk::ListBoxRow)>,
     headers: Vec<(usize, gtk::ListBoxRow)>,
     filter: RefCell<String>,
     shown: RefCell<Vec<(usize, gtk::ListBoxRow)>>,
     chosen: Cell<Option<usize>>,
     listening: Cell<Option<usize>>,
+    held: Cell<Option<(u32, Instant)>>,
     list: gtk::ListBox,
     nothing: gtk::Label,
     scrolled: gtk::ScrolledWindow,
@@ -51,9 +100,12 @@ pub struct Sheet {
     name: gtk::Label,
     command: gtk::Label,
     locked: gtk::Label,
+    said: gtk::Label,
+    mark: Mark,
+    answer: gtk::Box,
     board: Board,
     hints: Hints,
-    told: Cell<Option<(bool, &'static str)>>,
+    told: Cell<Option<Told>>,
 }
 
 fn label(text: &str, class: &str) -> gtk::Label {
@@ -75,7 +127,7 @@ fn keys(chord: &str) -> gtk::Box {
     keys
 }
 
-fn row(item: &Item) -> gtk::ListBoxRow {
+fn fill(row: &gtk::ListBoxRow, item: &Item) {
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 16);
     let name = gtk::Label::new(Some(&item.binding.name));
     name.set_xalign(0.0);
@@ -84,13 +136,11 @@ fn row(item: &Item) -> gtk::ListBoxRow {
     name.set_ellipsize(pango::EllipsizeMode::End);
     line.append(&name);
     line.append(&keys(&spoken(&item.binding.chord)));
-    let row = gtk::ListBoxRow::new();
     row.set_child(Some(&line));
     row.update_property(&[
         gtk::accessible::Property::Label(&item.binding.name),
         gtk::accessible::Property::Description(&spoken(&item.binding.chord)),
     ]);
-    row
 }
 
 fn header(group: usize) -> gtk::ListBoxRow {
@@ -153,32 +203,51 @@ fn edges(list: &gtk::ListBox, scrolled: &gtk::ScrolledWindow) -> gtk::DrawingAre
     edges
 }
 
-fn beside(board: &Board, words: [&gtk::Label; 3], free: i32) -> gtk::Box {
+fn answer(mark: &Mark, said: &gtk::Label) -> gtk::Box {
+    let sign = mark.widget();
+    if let Some(word) = sign.last_child() {
+        word.set_visible(false);
+    }
+    sign.set_valign(gtk::Align::Start);
+    sign.set_margin_top(4);
+    let answer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
+    answer.append(sign);
+    answer.append(said);
+    answer.set_visible(false);
+    answer
+}
+
+fn beside(board: &Board, words: [&gtk::Label; 4], answer: &gtk::Box, free: i32) -> gtk::Box {
     let side = gtk::Box::new(gtk::Orientation::Vertical, 16);
     side.set_valign(gtk::Align::Start);
     side.set_margin_top(TOP);
     side.set_margin_start(GAP.max(free / 2));
     side.append(&board.root);
-    for (each, most) in words.into_iter().zip([TITLE, TEXT, TEXT]) {
+    for (each, most) in words.into_iter().zip([TITLE, TEXT, TEXT, TEXT]) {
         each.set_wrap(true);
         each.set_wrap_mode(pango::WrapMode::WordChar);
         each.set_max_width_chars(most);
+    }
+    let [name, command, locked, _] = words;
+    for each in [name, command, locked] {
         side.append(each);
     }
+    side.append(answer);
     side
 }
 
-fn below([name, command, locked]: [&gtk::Label; 3]) -> gtk::Box {
+fn below([name, command, locked, said]: [&gtk::Label; 4], answer: &gtk::Box) -> gtk::Box {
     let side = gtk::Box::new(gtk::Orientation::Vertical, 4);
     side.add_css_class("below");
     let line = gtk::Box::new(gtk::Orientation::Horizontal, 16);
-    for each in [name, command, locked] {
+    for each in [name, command, locked, said] {
         each.set_ellipsize(pango::EllipsizeMode::End);
     }
     line.append(name);
     line.append(command);
     side.append(&line);
     side.append(locked);
+    side.append(answer);
     side
 }
 
@@ -193,24 +262,7 @@ fn left(event: &Event) -> bool {
 impl Sheet {
     pub fn open(app: &gtk::Application) -> Fallible<Rc<Sheet>> {
         let mut sway = Sway::connect()?;
-        let items: Vec<Item> = sway::bindings()
-            .into_iter()
-            .map(|binding| {
-                let group = groups::group(&binding);
-                let text = format!(
-                    "{} {} {} {}",
-                    binding.chord,
-                    spoken(&binding.chord),
-                    binding.name,
-                    groups::name(group)
-                );
-                Item {
-                    binding,
-                    group,
-                    text: text.to_lowercase(),
-                }
-            })
-            .collect();
+        let items: Vec<Item> = sway::bindings().into_iter().map(Item::new).collect();
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Keys", &[])));
         look::layer(&window, Layer::Overlay, None);
@@ -257,7 +309,8 @@ impl Sheet {
                 list.append(&header);
                 headers.push((group, header));
             }
-            let row = row(&items[at]);
+            let row = gtk::ListBoxRow::new();
+            fill(&row, &items[at]);
             list.append(&row);
             rows.push((at, row));
         }
@@ -280,7 +333,10 @@ impl Sheet {
         let name = label("", if narrow { "name" } else { "title" });
         let command = label("", "code");
         let locked = label("", "hint");
-        let words = [&name, &command, &locked];
+        let said = label("", "said");
+        let mark = Mark::new(Status::Warn);
+        let answer = answer(&mark, &said);
+        let words = [&name, &command, &locked, &said];
         for each in words {
             each.set_xalign(0.0);
         }
@@ -290,9 +346,9 @@ impl Sheet {
         }
         whole.append(&root);
         if narrow {
-            whole.append(&below(words));
+            whole.append(&below(words, &answer));
         } else {
-            root.append(&beside(&board, words, free));
+            root.append(&beside(&board, words, &answer, free));
         }
         let hints = Hints::new();
         whole.append(hints.widget());
@@ -300,13 +356,14 @@ impl Sheet {
         let sheet = Rc::new(Sheet {
             window,
             sway: RefCell::new(sway),
-            items,
+            items: RefCell::new(items),
             rows,
             headers,
             filter: RefCell::default(),
             shown: RefCell::default(),
             chosen: Cell::new(None),
             listening: Cell::new(None),
+            held: Cell::new(None),
             list,
             nothing,
             scrolled,
@@ -315,6 +372,9 @@ impl Sheet {
             name,
             command,
             locked,
+            said,
+            mark,
+            answer,
             board,
             hints,
             told: Cell::default(),
@@ -397,16 +457,18 @@ impl Sheet {
         let filter = self.filter.borrow().to_lowercase();
         let words: Vec<&str> = filter.split_whitespace().collect();
         let mut shown = Vec::new();
+        let items = self.items.borrow();
         for (at, row) in &self.rows {
-            let fits = words.iter().all(|word| self.items[*at].text.contains(word));
+            let fits = words.iter().all(|word| items[*at].text.contains(word));
             row.set_visible(fits);
             if fits {
                 shown.push((*at, row.clone()));
             }
         }
         for (group, header) in &self.headers {
-            header.set_visible(shown.iter().any(|(at, _)| self.items[*at].group == *group));
+            header.set_visible(shown.iter().any(|(at, _)| items[*at].group == *group));
         }
+        drop(items);
         let chosen = self
             .chosen
             .get()
@@ -418,30 +480,56 @@ impl Sheet {
     }
 
     fn tell(&self) {
-        let (own, esc) = if self.listening.get().is_some() {
-            (false, "cancel")
-        } else if self.filter.borrow().is_empty() {
-            (self.chosen.get().is_some(), "close")
-        } else {
-            (self.chosen.get().is_some(), "clear")
+        let items = self.items.borrow();
+        let listens = self.listening.get().is_some();
+        let item = self.chosen.get().filter(|_| !listens).map(|at| &items[at]);
+        let now = Told {
+            any: item.is_some(),
+            runs: item.is_some_and(Item::runs),
+            changes: item.is_some_and(Item::changes),
+            esc: match self.filter.borrow().is_empty() {
+                _ if listens => "cancel",
+                true => "close",
+                false => "clear",
+            },
         };
-        let now = Some((own, esc));
-        if self.told.replace(now) == now {
+        if self.told.replace(Some(now)) == Some(now) {
             return;
         }
         let keys = [
-            ("Up Down", &*t("move", &[])),
-            ("PgUp PgDn", &t("group", &[])),
-            ("Enter", &t("run it", &[])),
-            ("F2", &t("change keys", &[])),
+            (now.any, "Up Down", t("move", &[])),
+            (now.any, "PgUp PgDn", t("group", &[])),
+            (now.runs, "Enter", t("run it", &[])),
+            (now.changes, "F2", t("change keys", &[])),
         ];
-        let own = if own { keys.as_slice() } else { &[] };
-        self.hints.tell(own, &[("Esc", &t(esc, &[]))]);
+        let own: Vec<(&str, &str)> = keys
+            .iter()
+            .filter(|(there, ..)| *there)
+            .map(|(_, keys, word)| (*keys, word.as_str()))
+            .collect();
+        self.hints.tell(&own, &[("Esc", &t(now.esc, &[]))]);
+    }
+
+    fn say(&self, text: &str, status: Option<Status>) {
+        self.mark.widget().set_visible(status.is_some());
+        self.said.set_text(text);
+        self.answer.set_visible(!text.is_empty());
+        self.locked.set_visible(text.is_empty());
+        if !text.is_empty() {
+            self.list
+                .announce(text, gtk::AccessibleAnnouncementPriority::Medium);
+        }
+    }
+
+    fn refuse(&self, text: &str) {
+        self.say(text, Some(Status::Warn));
     }
 
     fn choose(&self, at: Option<usize>) {
         self.chosen.set(at);
         self.tell();
+        self.say("", None);
+        self.command.add_css_class("code");
         let shown = self.shown.borrow();
         let found = at.and_then(|at| shown.iter().find(|(each, _)| *each == at));
         let Some((at, row)) = found else {
@@ -466,15 +554,12 @@ impl Sheet {
         self.list.select_row(Some(row));
         row.grab_focus();
         self.reveal(row);
-        let binding = &self.items[*at].binding;
-        self.name.set_text(&binding.name);
-        self.command.set_text(&binding.command);
-        self.locked.set_text(&if binding.locked {
-            t("Works on the lock screen too", &[])
-        } else {
-            String::new()
-        });
-        self.board.show(&binding.chord);
+        let items = self.items.borrow();
+        let item = &items[*at];
+        self.name.set_text(&item.binding.name);
+        self.command.set_text(&item.binding.command);
+        self.locked.set_text(&item.when());
+        self.board.show(&item.binding.chord);
     }
 
     fn reveal(&self, row: &gtk::ListBoxRow) {
@@ -494,8 +579,8 @@ impl Sheet {
 
     fn jump(&self, on: bool) {
         let next = {
-            let shown = self.shown.borrow();
-            let group = |at: usize| self.items[shown[at].0].group;
+            let (shown, items) = (self.shown.borrow(), self.items.borrow());
+            let group = |at: usize| items[shown[at].0].group;
             let now = self
                 .chosen
                 .get()
@@ -530,13 +615,16 @@ impl Sheet {
     }
 
     fn key(&self, key: gdk::Key, code: u32, state: gdk::ModifierType) -> glib::Propagation {
+        let held = self.held.take();
+        if held.is_some_and(|(held, since)| held == code && since.elapsed() < REPEATS) {
+            self.held.set(Some((code, Instant::now())));
+            return glib::Propagation::Stop;
+        }
         if let Some(at) = self.listening.get() {
             match chord::heard(&WidgetExt::display(&self.window), key, code, state) {
                 Heard::Wait => {}
                 Heard::Cancel => self.stop(),
-                Heard::Bare => self
-                    .locked
-                    .set_text(&t("Hold Super, Ctrl or Alt with it", &[])),
+                Heard::Bare => self.refuse(&t("Hold Super, Ctrl or Alt with it", &[])),
                 Heard::Chord(chord) => self.take(at, &chord, code),
             }
             return glib::Propagation::Stop;
@@ -583,11 +671,11 @@ impl Sheet {
         let Some(at) = self.chosen.get() else {
             return;
         };
-        let command = &self.items[at].binding.command;
+        let command = self.items.borrow()[at].binding.command.clone();
         if command.is_empty() {
             return;
         }
-        if let Err(error) = self.sway.borrow_mut().run(command) {
+        if let Err(error) = self.sway.borrow_mut().run(&command) {
             log::warn(format_args!("{command}: {error}"));
         }
         self.close();
@@ -603,15 +691,13 @@ impl Sheet {
         let Some(at) = self.chosen.get() else {
             return;
         };
-        let item = &self.items[at];
-        if groups::pointer(item.group) || item.binding.command.is_empty() {
-            self.locked
-                .set_text(&t("Only keys on the keyboard change here", &[]));
-            return;
-        }
-        if item.binding.command == "mode default" {
-            self.locked
-                .set_text(&t("Keys that leave a mode don't change here", &[]));
+        let items = self.items.borrow();
+        let item = &items[at];
+        if !item.changes() {
+            self.refuse(&match item.binding.command.as_str() {
+                "mode default" => t("Keys that leave a mode don't change here", &[]),
+                _ => t("Only keys on the keyboard change here", &[]),
+            });
             return;
         }
         self.mode(change::MODE);
@@ -625,7 +711,7 @@ impl Sheet {
         });
         if let Some(kept) = kept {
             self.leave();
-            self.locked.set_text(&kept);
+            self.refuse(&kept);
             return;
         }
         self.name
@@ -634,44 +720,69 @@ impl Sheet {
             "Press them now, or Esc to keep %s",
             &[&spoken(&item.binding.chord)],
         ));
+        self.command.remove_css_class("code");
         self.locked.set_text("");
+        self.say("", None);
         self.board.show("");
         self.tell();
     }
 
     fn take(&self, at: usize, chord: &str, code: u32) {
         self.board.show(chord);
-        let binding = &self.items[at].binding;
         let by_code = chord::by_code(chord, code);
         let same = |bound: &str| {
             let bound = chord::base(bound);
             bound == chord || by_code.as_deref() == Some(bound)
         };
+        let items = self.items.borrow();
+        let binding = items[at].binding.clone();
+        let clash = items.iter().enumerate().find(|(each, item)| {
+            *each != at && item.binding.locked == binding.locked && same(&item.binding.chord)
+        });
+        let clash = clash.map(|(_, item)| item.binding.name.clone());
+        drop(items);
         if same(&binding.chord) {
             self.stop();
             return;
         }
-        let clash = self.items.iter().enumerate().find(|(each, item)| {
-            *each != at && item.binding.locked == binding.locked && same(&item.binding.chord)
-        });
-        if let Some((_, item)) = clash {
-            self.locked.set_text(&t(
+        if let Some(name) = clash {
+            self.refuse(&t(
                 "%s already runs %s. Press other keys",
-                &[&spoken(chord), &item.binding.name],
+                &[&spoken(chord), &name],
             ));
             return;
         }
         self.stop();
-        if let Err(error) = change::save(binding, chord) {
+        if let Err(error) = change::save(&binding, chord) {
             log::warn(format_args!("keys.conf: {error}"));
-            self.locked
-                .set_text(&t("Your keys file can't be written: %s", &[&error]));
+            self.refuse(&t("Your keys file can't be written: %s", &[&error]));
             return;
         }
         if let Err(error) = self.sway.borrow_mut().run("reload") {
             log::warn(format_args!("reload: {error}"));
         }
-        self.close();
+        self.held.set(Some((code, Instant::now())));
+        self.moved(at, binding, chord);
+    }
+
+    fn moved(&self, at: usize, mut binding: Binding, chord: &str) {
+        let when = binding.chord.find(" (").unwrap_or(binding.chord.len());
+        binding.chord = format!("{chord}{}", &binding.chord[when..]);
+        let said = t(
+            "Saved. %s is now %s.",
+            &[&binding.name, &spoken(&binding.chord)],
+        );
+        let group = self.items.borrow()[at].group;
+        let item = Item {
+            group,
+            ..Item::new(binding)
+        };
+        if let Some((_, row)) = self.rows.iter().find(|(each, _)| *each == at) {
+            fill(row, &item);
+        }
+        self.items.borrow_mut()[at] = item;
+        self.choose(Some(at));
+        self.say(&said, None);
     }
 
     fn stop(&self) {
