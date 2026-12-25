@@ -55,7 +55,7 @@ impl Ask {
             let _ = std::io::stdin().read_to_end(&mut text);
         }
         let row = |text: &str| Row {
-            text: text.to_string(),
+            text: text.split('\0').next().unwrap_or_default().to_string(),
             app: None,
         };
         String::from_utf8_lossy(&text).lines().map(row).collect()
