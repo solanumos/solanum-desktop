@@ -82,14 +82,19 @@ IFS= read -r text <&5 || true
 [[ $text =~ ^[0-9]+(\.[0-9]+)?$ ]] || text=1
 LC_ALL=C printf -v percent %.0f "${text}e2"
 look=()
-if ((percent != 100)); then
-  mapfile -t look < <(LC_ALL=C awk -v by="$text" -v letters="$written" -v line="${own[line-height]-}" 'BEGIN {
-    if (match(letters, /size=[0-9.]+/)) {
-      size = substr(letters, RSTART + 5, RLENGTH - 5) * by
-      printf "%s%s%.2f%s\n", "-f", substr(letters, 1, RSTART + 4), size, substr(letters, RSTART + RLENGTH)
-    }
-    if (line + 0 > 0) printf "--line-height=%.2f\n", line * by
-  }')
+grown() {
+  local whole="${1%%.*}" part=""
+  [[ $1 != *.* ]] || part="${1#*.}"
+  part="${part}00"
+  local size=$(((10#$whole * 100 + 10#${part:0:2}) * percent * $2 / 100000))
+  printf -v size %d.%02d $((size / 100)) $((size % 100))
+  look+=("$3$size$4")
+}
+if [[ $written =~ ^(.*size=)([0-9]+(\.[0-9]+)?)(.*)$ ]]; then
+  grown "${BASH_REMATCH[2]}" 1029 "-f${BASH_REMATCH[1]}" "${BASH_REMATCH[4]}"
+fi
+if ((percent != 100)) && [[ ${own[line-height]-} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+  grown "${own[line-height]}" 1000 --line-height= ""
 fi
 
 IFS= read -r -d "" screen <&4 || true
