@@ -79,6 +79,19 @@ pub struct Desk {
 }
 
 impl Desk {
+    pub fn fresh(&self) -> i32 {
+        let taken = |number: &i32| {
+            self.spaces
+                .iter()
+                .any(|space| space.number == Some(*number))
+        };
+        (1..).find(|number| !taken(number)).unwrap_or(1)
+    }
+
+    pub fn empty(&self) -> bool {
+        self.hidden.is_empty() && self.spaces.iter().all(|space| space.windows.is_empty())
+    }
+
     pub fn space_of(&self, id: i64) -> Option<&Space> {
         self.spaces
             .iter()

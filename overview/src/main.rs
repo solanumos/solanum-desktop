@@ -16,9 +16,9 @@ use solanum_common::sway::{Fallible, Sway};
 use solanum_common::words::t;
 
 use card::Names;
-use desk::{Desk, Win};
+use desk::{Desk, Space, Win};
 use taken::{Press, Taken, aimed};
-use view::{Act, Heard, Target, View, place};
+use view::{Act, Heard, Spot, Target, View, place};
 
 const ID: &str = "org.solanumos.Overview";
 const DRAG: f64 = 10.0;
@@ -36,15 +36,35 @@ fn workspace(target: &Target) -> String {
     }
 }
 
+fn across(space: &Space) -> Vec<&Win> {
+    let mut windows: Vec<&Win> = space.windows.iter().collect();
+    windows.sort_by_key(|win| (win.area.y, win.area.x * onward() as i32));
+    windows
+}
+
 fn order(desk: &Desk) -> Vec<&Win> {
-    let mut all = Vec::new();
-    for space in &desk.spaces {
-        let mut windows: Vec<&Win> = space.windows.iter().collect();
-        windows.sort_by_key(|win| (win.area.y, win.area.x * onward() as i32));
-        all.extend(windows);
-    }
+    let mut all: Vec<&Win> = desk.spaces.iter().flat_map(across).collect();
     all.extend(&desk.hidden);
     all
+}
+
+fn spots(space: &Space) -> Vec<Spot> {
+    if space.windows.is_empty() {
+        return vec![Spot::Empty(space.name.clone())];
+    }
+    let windows = across(space);
+    windows.iter().map(|win| Spot::Win(win.id)).collect()
+}
+
+fn start(desk: &Desk) -> Option<Spot> {
+    if let Some(id) = desk.focused {
+        return Some(Spot::Win(id));
+    }
+    if desk.empty() && desk.spaces.len() < 2 {
+        return Some(Spot::Fresh);
+    }
+    let here = desk.spaces.iter().find(|space| space.focused)?;
+    spots(here).into_iter().next()
 }
 
 fn onward() -> isize {
@@ -62,7 +82,7 @@ struct Overview {
     desk: RefCell<Desk>,
     view: RefCell<Option<View>>,
     filter: RefCell<String>,
-    chosen: Cell<Option<i64>>,
+    chosen: RefCell<Option<Spot>>,
     lifted: Cell<Option<(i64, f64, f64)>>,
     moving: Cell<bool>,
     cut: Cell<Option<Instant>>,
@@ -92,7 +112,7 @@ impl Overview {
             output,
             sway: RefCell::new(sway),
             names: RefCell::default(),
-            chosen: Cell::new(desk.focused),
+            chosen: RefCell::new(start(&desk)),
             desk: RefCell::new(desk),
             view: RefCell::default(),
             filter: RefCell::default(),
@@ -361,21 +381,31 @@ impl Overview {
         let was = self.shown();
         let marked = self.current(&was);
         let opened = desk.focused.filter(|id| !self.desk.borrow().has(*id));
+        let opened = opened.map(Spot::Win);
         *self.desk.borrow_mut() = desk;
         let now = self.shown();
-        let next = marked.filter(|id| !now.contains(id)).and_then(|marked| {
-            let at = was.iter().position(|id| *id == marked)?;
-            let near = was[at..].iter().chain(was[..at].iter().rev());
-            near.copied().find(|id| now.contains(id))
-        });
-        self.chosen.set(opened.or(next).or(self.chosen.get()));
+        let next = marked
+            .filter(|spot| !now.contains(spot))
+            .and_then(|marked| {
+                let at = was.iter().position(|spot| *spot == marked)?;
+                let near = was[at..].iter().chain(was[..at].iter().rev());
+                near.cloned().find(|spot| now.contains(spot))
+            });
+        if let Some(next) = opened.or(next) {
+            self.chosen.replace(Some(next));
+        }
         self.build();
     }
 
-    fn shown(&self) -> Vec<i64> {
+    fn shown(&self) -> Vec<Spot> {
         let desk = self.desk.borrow();
         let filter = self.filter.borrow().to_lowercase();
         let words: Vec<&str> = filter.split_whitespace().collect();
+        if words.is_empty() {
+            let hidden = desk.hidden.iter().map(|win| Spot::Win(win.id));
+            let spaces = desk.spaces.iter().flat_map(spots);
+            return spaces.chain([Spot::Fresh]).chain(hidden).collect();
+        }
         let mut names = self.names.borrow_mut();
         let hidden = t("Hidden", &[]);
         order(&desk)
@@ -386,13 +416,21 @@ impl Overview {
                 let text = format!("{} {} {name} {place}", win.title, win.app).to_lowercase();
                 words.iter().all(|word| text.contains(word))
             })
-            .map(|win| win.id)
+            .map(|win| Spot::Win(win.id))
             .collect()
     }
 
-    fn current(&self, shown: &[i64]) -> Option<i64> {
-        let chosen = self.chosen.get().filter(|id| shown.contains(id));
-        chosen.or_else(|| shown.first().copied())
+    fn current(&self, shown: &[Spot]) -> Option<Spot> {
+        let chosen = self.chosen.borrow();
+        let chosen = chosen.as_ref().filter(|spot| shown.contains(spot));
+        chosen.or_else(|| shown.first()).cloned()
+    }
+
+    fn window(&self) -> Option<i64> {
+        match self.current(&self.shown())? {
+            Spot::Win(id) => Some(id),
+            _ => None,
+        }
     }
 
     fn mark(&self) {
@@ -400,22 +438,31 @@ impl Overview {
         let current = self.current(&shown);
         let desk = self.desk.borrow();
         let filter = self.filter.borrow();
-        let all = order(&desk);
-        let found = all.iter().find(|win| Some(win.id) == current);
-        let told = found.map(|win| self.names.borrow_mut().of(win));
-        let (heading, title) = match told {
-            Some(told) => (told.app, told.title),
-            None if all.is_empty() => (t("No windows are open", &[]), String::new()),
-            None if filter.is_empty() => Default::default(),
-            None => (t("Nothing matches %s", &[&*filter]), String::new()),
-        };
-        let detail = match found {
-            Some(win) => place(win, &desk),
-            None if !filter.is_empty() => t("Press Esc to clear the search", &[]),
-            None => String::new(),
+        let [heading, title, detail] = match &current {
+            Some(Spot::Win(id)) => match order(&desk).into_iter().find(|win| win.id == *id) {
+                Some(win) => {
+                    let told = self.names.borrow_mut().of(win);
+                    [told.app, told.title, place(win, &desk)]
+                }
+                None => Default::default(),
+            },
+            Some(spot) => {
+                let heading = match spot {
+                    Spot::Empty(name) => t("Workspace %s", &[name]),
+                    _ => t("New workspace", &[]),
+                };
+                let detail = match (desk.empty(), spot) {
+                    (true, _) => t("No windows are open", &[]),
+                    (_, Spot::Empty(_)) => t("Empty", &[]),
+                    _ => String::new(),
+                };
+                [heading, String::new(), detail]
+            }
+            None => Default::default(),
         };
         if let Some(view) = self.view.borrow().as_ref() {
-            view.mark(current, &shown, &filter, [&heading, &title, &detail]);
+            let words = [&*heading, &*title, &*detail];
+            view.mark(current.as_ref(), &shown, &filter, words);
         }
     }
 
@@ -426,10 +473,10 @@ impl Overview {
         };
         let at = self
             .current(&shown)
-            .and_then(|id| shown.iter().position(|each| *each == id))
+            .and_then(|spot| shown.iter().position(|each| *each == spot))
             .unwrap_or(0);
         let next = at.saturating_add_signed(by).min(last);
-        self.chosen.set(Some(shown[next]));
+        self.chosen.replace(Some(shown[next].clone()));
         self.mark();
     }
 
@@ -444,35 +491,28 @@ impl Overview {
             .as_ref()
             .map_or(1, |view| view.columns.max(1));
         let desk = self.desk.borrow();
-        let count = desk.spaces.len();
+        let mut cells: Vec<Vec<Spot>> = desk.spaces.iter().map(spots).collect();
+        cells.push(vec![Spot::Fresh]);
+        drop(desk);
+        let count = cells.len();
         let rows = count.div_ceil(columns);
-        let slot = desk
-            .spaces
-            .iter()
-            .position(|space| space.windows.iter().any(|win| win.id == current));
+        let slot = cells.iter().position(|cell| cell.contains(&current));
         let (row, column) = slot.map_or((rows, 0), |slot| (slot / columns, slot % columns));
         let mut next = row.checked_add_signed(by);
         while let Some(row) = next.filter(|row| *row <= rows) {
             let found = if row == rows {
-                desk.hidden
-                    .iter()
-                    .map(|win| win.id)
-                    .find(|id| shown.contains(id))
+                let placed = |spot: &&Spot| cells.iter().any(|cell| cell.contains(spot));
+                shown.iter().find(|spot| !placed(spot))
             } else {
                 let mut slots: Vec<usize> =
                     (row * columns..((row + 1) * columns).min(count)).collect();
                 slots.sort_by_key(|slot| (slot % columns).abs_diff(column));
-                slots.into_iter().find_map(|slot| {
-                    let space = &desk.spaces[slot];
-                    shown
-                        .iter()
-                        .copied()
-                        .find(|id| space.windows.iter().any(|win| win.id == *id))
-                })
+                slots
+                    .into_iter()
+                    .find_map(|slot| shown.iter().find(|spot| cells[slot].contains(spot)))
             };
-            if let Some(id) = found {
-                self.chosen.set(Some(id));
-                drop(desk);
+            if let Some(spot) = found {
+                self.chosen.replace(Some(spot.clone()));
                 self.mark();
                 return;
             }
@@ -492,8 +532,6 @@ impl Overview {
             | gdk::ModifierType::SUPER_MASK
             | gdk::ModifierType::META_MASK;
         let cut = self.cut.take().is_some_and(|at| at.elapsed() < CUT);
-        let shown = self.shown();
-        let current = self.current(&shown);
         let digit = key
             .to_unicode()
             .and_then(|typed| typed.to_digit(10))
@@ -501,7 +539,7 @@ impl Overview {
             .or_else(|| (10..=19).contains(&code).then(|| code as i32 - 9));
         match key {
             _ if control && digit.is_some() => {
-                if let (Some(id), Some(number)) = (current, digit) {
+                if let (Some(id), Some(number)) = (self.window(), digit) {
                     self.send(id, &Target::Number(number));
                 }
             }
@@ -521,8 +559,15 @@ impl Overview {
             }
             gdk::Key::Escape => self.close(),
             gdk::Key::Return | gdk::Key::KP_Enter => {
-                if let Some(id) = current {
-                    self.go(id);
+                let shown = self.shown();
+                match self.current(&shown) {
+                    Some(Spot::Win(id)) => self.go(id),
+                    Some(Spot::Empty(name)) => self.visit(&Target::Name(name)),
+                    Some(Spot::Fresh) => {
+                        let number = self.desk.borrow().fresh();
+                        self.visit(&Target::Number(number));
+                    }
+                    None => {}
                 }
             }
             gdk::Key::BackSpace => {
@@ -559,7 +604,7 @@ impl Overview {
 
     fn obey(&self, command: &str) {
         let words: Vec<&str> = command.split_whitespace().collect();
-        let marked = self.current(&self.shown());
+        let marked = self.window();
         match (&words[..], aimed(command), marked) {
             (["focus", "left"], ..) => self.step(-onward()),
             (["focus", "right"], ..) => self.step(onward()),
@@ -568,6 +613,7 @@ impl Overview {
             (["exec", "solanum-hide" | "solanum-snap", _], _, Some(id)) => {
                 self.run(&format!("{command} {id}"));
             }
+            (["exec", "solanum-hide" | "solanum-snap", _], _, None) => {}
             (_, Some(act), Some(id)) => self.run(&format!("[con_id={id}] {act}")),
             (_, Some(_), None) => {}
             _ => self.run(command),
@@ -595,7 +641,7 @@ impl Overview {
             "[con_id={id}] move {HERE} container to workspace {}",
             workspace(target)
         ));
-        self.chosen.set(Some(id));
+        self.chosen.replace(Some(Spot::Win(id)));
         self.refresh();
         self.mark();
     }
