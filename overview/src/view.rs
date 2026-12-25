@@ -250,6 +250,7 @@ impl View {
         nothing.set_valign(gtk::Align::Center);
         nothing.set_margin_start((screen.width + wide) / 2 + PART);
         nothing.set_margin_end(sizes.margin);
+        nothing.set_margin_bottom(2);
         let top = gtk::Overlay::new();
         top.set_child(Some(search.widget()));
         top.add_overlay(&nothing);
