@@ -340,14 +340,14 @@ impl View {
             Marked::Fresh => t("open it", &[]),
             _ => t("go to it", &[]),
         };
-        let own = [
-            (ways, &*t("move", &[])),
+        let own: [(&str, &str); 3] = [
+            (ways, &t("move", &[])),
             ("Enter", &enter),
             ("Ctrl 1…0", &t("move it to a workspace", &[])),
         ];
-        let own = match marked {
+        let own: &[(&str, &str)] = match marked {
             Marked::Nothing => &[],
-            Marked::Win => own.as_slice(),
+            Marked::Win => &own,
             Marked::Empty | Marked::Fresh => &own[..2],
         };
         self.hints.tell(own, &[("Esc", &t(esc, &[]))]);
