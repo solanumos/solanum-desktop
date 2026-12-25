@@ -54,7 +54,7 @@ while IFS== read -r name value || [[ -n $name ]]; do
   value="${value#"${value%%[![:space:]]*}"}"
   case "$part $name" in
   *" ["*) part="${name//[][]/}" ;;
-  "main line-height" | "main font") own[$name]="$value" ;;
+  "main line-height" | "main font" | "colors input") own[$name]="$value" ;;
   "main width" | "main lines") [[ ! $value =~ ^[0-9]+$ ]] || own[$name]="$value" ;;
   esac
 done <"$ini"
@@ -106,8 +106,12 @@ room=$(((across - 56) * 1000 / ((letter == 120 ? 130 : letter) * percent)))
 ((width <= room)) || width=$room
 
 title="${title/#vpn/VPN}"
-search=(--prompt "${title:+${title^}  }")
-[[ -n $title ]] || search+=(--placeholder " Type to search")
+search=()
+case "$title" in
+"") search=(--prompt "" --placeholder " Type to search") ;;
+*\? | *؟) search=(${own[input]:+--prompt-color "${own[input]}"} --prompt "${title^}  ") ;;
+*) search=(--prompt "${title^} › ") ;;
+esac
 picker=(fuzzel ${kind[@]+"${kind[@]}"} --log-level=none --log-no-syslog --config "$ini" "${search[@]}" --width "$width" --lines "$lines")
 picker+=(${look[@]+"${look[@]}"} ${kept[@]+"${kept[@]}"})
 if [[ -x /usr/lib/solanum/until-locked ]]; then
