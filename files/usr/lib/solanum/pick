@@ -16,7 +16,7 @@ if grep -qs text-scaling-factor "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user"; 
   exec 5< <(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null)
 fi
 
-width="" lines="" kept=()
+width="" lines="" bright="" kept=()
 while (($#)); do
   case "$1" in
   --width=* | --lines=*)
@@ -25,6 +25,10 @@ while (($#)); do
     ;;
   --width | --lines)
     printf -v "${1:2}" %s "$2"
+    shift
+    ;;
+  --answer)
+    kept+=(--placeholder "$2") bright=yes
     shift
     ;;
   *) kept+=("$1") ;;
@@ -96,6 +100,7 @@ fi
 if ((percent != 100)) && [[ ${own[line-height]-} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
   grown "${own[line-height]}" 1000 --line-height= ""
 fi
+[[ -z $bright || -z ${own[input]:-} ]] || look+=(--placeholder-color "${own[input]}")
 
 IFS= read -r -d "" screen <&4 || true
 exec 4<&- 5<&-
@@ -117,7 +122,7 @@ search=()
 case "$title" in
 "") search=(--prompt "" --placeholder " Type to search") ;;
 *\? | *؟) search=(${own[input]:+--prompt-color "${own[input]}"} --prompt "$title  ") ;;
-*) search=(--prompt "$title › ") ;;
+*) search=(--prompt "$title ›  ") ;;
 esac
 picker=(fuzzel ${kind[@]+"${kind[@]}"} --log-level=none --log-no-syslog --config "$ini" "${search[@]}" --width "$width" --lines "$lines")
 picker+=(${look[@]+"${look[@]}"} ${kept[@]+"${kept[@]}"})
