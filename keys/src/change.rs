@@ -7,7 +7,7 @@ use solanum_common::run::Limit;
 use solanum_common::sway::Binding;
 use solanum_common::{fs as atomic, paths};
 
-pub const MODE: &str = "solanum-keys";
+pub const MODE: &str = "NEW KEYS";
 
 fn flags(binding: &Binding) -> String {
     let mut flags = String::new();

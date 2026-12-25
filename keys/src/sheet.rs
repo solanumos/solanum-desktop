@@ -684,7 +684,7 @@ impl Sheet {
     }
 
     fn mode(&self, mode: &str) {
-        if let Err(error) = self.sway.borrow_mut().run(&format!("mode {mode}")) {
+        if let Err(error) = self.sway.borrow_mut().run(&format!("mode \"{mode}\"")) {
             log::warn(format_args!("mode {mode}: {error}"));
         }
     }
