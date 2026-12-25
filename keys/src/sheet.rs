@@ -760,11 +760,15 @@ impl Sheet {
             self.refuse(&t("Your keys file can't be written: %s", &[&error]));
             return;
         }
-        if let Err(error) = self.sway.borrow_mut().run("reload") {
-            log::warn(format_args!("reload: {error}"));
-        }
+        let reloaded = self.sway.borrow_mut().run("reload");
         self.held.set(Some((code, Instant::now())));
-        self.moved(at, binding, chord);
+        match reloaded {
+            Ok(()) => self.moved(at, binding, chord),
+            Err(error) => {
+                log::warn(format_args!("reload: {error}"));
+                self.refuse(&t("Saved, but Sway couldn't load it: %s", &[&error]));
+            }
+        }
     }
 
     fn moved(&self, at: usize, mut binding: Binding, chord: &str) {
