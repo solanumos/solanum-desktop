@@ -36,6 +36,7 @@ struct Item {
     binding: Binding,
     group: usize,
     text: String,
+    made: bool,
 }
 
 impl Item {
@@ -52,6 +53,7 @@ impl Item {
             binding,
             group,
             text: text.to_lowercase(),
+            made: false,
         }
     }
 
@@ -264,7 +266,14 @@ fn left(event: &Event) -> bool {
 impl Sheet {
     pub fn open(app: &gtk::Application) -> Fallible<Rc<Sheet>> {
         let mut sway = Sway::connect()?;
-        let items: Vec<Item> = sway::bindings().into_iter().map(Item::new).collect();
+        let made = change::made();
+        let items: Vec<Item> = sway::bindings()
+            .into_iter()
+            .map(|binding| Item {
+                made: made.contains(&(binding.name.clone(), binding.command.clone())),
+                ..Item::new(binding)
+            })
+            .collect();
         let window = gtk::ApplicationWindow::new(app);
         window.set_title(Some(&t("Keys", &[])));
         look::layer(&window, Layer::Overlay, None);
@@ -559,7 +568,8 @@ impl Sheet {
         let items = self.items.borrow();
         let item = &items[*at];
         self.name.set_text(&item.binding.name);
-        self.command.set_text(&item.binding.command);
+        let command = item.made.then_some(item.binding.command.as_str());
+        self.command.set_text(command.unwrap_or_default());
         self.locked.set_text(&item.when());
         self.board.show(&item.binding.chord);
     }
@@ -781,6 +791,7 @@ impl Sheet {
         let group = self.items.borrow()[at].group;
         let item = Item {
             group,
+            made: self.items.borrow()[at].made,
             ..Item::new(binding)
         };
         if let Some((_, row)) = self.rows.iter().find(|(each, _)| *each == at) {
