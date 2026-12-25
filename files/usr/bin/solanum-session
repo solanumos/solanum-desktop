@@ -19,7 +19,7 @@ trap : TERM HUP
 started=$SECONDS
 sway "${flags[@]}" -c /usr/share/solanum/desktop/config >>"$log" 2>&1
 status=$?
-systemctl --user --no-block stop solanum-session.target 2>/dev/null
+systemctl --user --no-block stop solanum-session.target graphical-session.target 2>/dev/null
 systemctl --user unset-environment WAYLAND_DISPLAY SWAYSOCK I3SOCK DISPLAY 2>/dev/null
 if ((status != 0 && SECONDS - started < 60)) && [[ -t 0 ]]; then
   {
