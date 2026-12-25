@@ -13,7 +13,7 @@ show() {
     def marked: [.. | objects | select(any(.marks[]?; test($mark))) | .id];
     marked as $all
     | ([.. | objects | select(.name? == "__i3_scratch")] | marked) as $hidden
-    | (if $hidden == [] then $all else $hidden end)[] | "[con_id=\(.)] scratchpad show;"')"
+    | (if $hidden == [] then $all else $hidden end) | map("[con_id=\(.)] scratchpad show") | join(";")')"
   [[ -z $commands ]] || swaymsg -q "$commands"
 }
 
