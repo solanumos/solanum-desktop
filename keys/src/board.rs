@@ -1,4 +1,5 @@
 use desktop_shared::Sizes;
+use desktop_shared::chord::base;
 use solanum_common::look::gtk;
 use solanum_common::look::gtk::prelude::*;
 
@@ -46,13 +47,12 @@ const SPOKEN: [(&str, &str); 12] = [
 ];
 
 pub fn spoken(chord: &str) -> String {
-    let (keys, when) = chord.split_at(chord.find(" (").unwrap_or(chord.len()));
     let name = |part: &str| {
         let found = SPOKEN.iter().find(|(name, _)| *name == part);
         found.map_or(part, |(_, word)| *word).to_string()
     };
-    let keys: Vec<String> = keys.split('+').map(name).collect();
-    keys.join("+") + when
+    let keys: Vec<String> = base(chord).split('+').map(name).collect();
+    keys.join("+")
 }
 
 fn id(part: &str) -> String {
@@ -105,8 +105,7 @@ impl Board {
     }
 
     pub fn show(&self, chord: &str) {
-        let chord = chord.split(" (").next().unwrap_or_default();
-        let lit: Vec<String> = chord.split('+').map(id).collect();
+        let lit: Vec<String> = base(chord).split('+').map(id).collect();
         for (id, cap) in &self.caps {
             if lit.iter().any(|each| each == id) {
                 cap.add_css_class("lit");
