@@ -388,8 +388,8 @@ impl Overview {
             .filter(|spot| !now.contains(spot))
             .and_then(|marked| {
                 let at = was.iter().position(|spot| *spot == marked)?;
-                let near = was[at..].iter().chain(was[..at].iter().rev());
-                near.cloned().find(|spot| now.contains(spot))
+                let mut near = was[at..].iter().chain(was[..at].iter().rev());
+                near.find(|spot| now.contains(spot)).cloned()
             });
         if let Some(next) = opened.or(next) {
             self.chosen.replace(Some(next));
