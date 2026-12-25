@@ -592,6 +592,9 @@ impl View {
             false => format!("· {detail}"),
         };
         self.detail.set_text(&detail);
+        if let Some(about) = self.detail.parent().filter(|_| self.sizes.tight) {
+            about.set_visible(!detail.is_empty());
+        }
         let nothing = match chosen {
             None => t("Nothing matches %s", &[&filter]),
             Some(_) => String::new(),
