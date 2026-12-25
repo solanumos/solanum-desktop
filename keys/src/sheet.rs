@@ -24,6 +24,8 @@ const BOARD: i32 = 500;
 const BAR: i32 = 12;
 const GAP: i32 = 32;
 const TOP: i32 = 84;
+const LINE: i32 = 20;
+const SIGN: i32 = 11;
 const NAME: i32 = 32;
 const TITLE: i32 = 38;
 const TEXT: i32 = 63;
@@ -203,13 +205,13 @@ fn edges(list: &gtk::ListBox, scrolled: &gtk::ScrolledWindow) -> gtk::DrawingAre
     edges
 }
 
-fn answer(mark: &Mark, said: &gtk::Label) -> gtk::Box {
+fn answer(mark: &Mark, said: &gtk::Label, sizes: Sizes) -> gtk::Box {
     let sign = mark.widget();
     if let Some(word) = sign.last_child() {
         word.set_visible(false);
     }
     sign.set_valign(gtk::Align::Start);
-    sign.set_margin_top(4);
+    sign.set_margin_top((sizes.text(LINE) - SIGN) / 2);
     let answer = gtk::Box::new(gtk::Orientation::Horizontal, 8);
     answer.append(sign);
     answer.append(said);
@@ -335,7 +337,7 @@ impl Sheet {
         let locked = label("", "hint");
         let said = label("", "said");
         let mark = Mark::new(Status::Warn);
-        let answer = answer(&mark, &said);
+        let answer = answer(&mark, &said, sizes);
         let words = [&name, &command, &locked, &said];
         for each in words {
             each.set_xalign(0.0);
