@@ -490,7 +490,7 @@ impl Sheet {
             runs: item.is_some_and(Item::runs),
             changes: item.is_some_and(Item::changes),
             esc: match self.filter.borrow().is_empty() {
-                _ if listens => "cancel",
+                _ if listens => "go back",
                 true => "close",
                 false => "clear",
             },
