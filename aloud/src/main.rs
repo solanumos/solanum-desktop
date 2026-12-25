@@ -56,6 +56,15 @@ impl Menu {
         heading.set_wrap(true);
         heading.set_max_width_chars(1);
         whole.append(&heading);
+        let told = !ask.writes && !ask.hint.is_empty();
+        if told {
+            let hint = gtk::Label::new(Some(&ask.hint));
+            hint.add_css_class("help");
+            hint.set_xalign(0.0);
+            hint.set_wrap(true);
+            hint.set_max_width_chars(1);
+            whole.append(&hint);
+        }
         let search = Search::default();
         let entry = gtk::Entry::new();
         entry.set_placeholder_text(Some(&ask.hint));
@@ -104,6 +113,10 @@ impl Menu {
             menu.step(menu.ask.at as isize);
         }
         menu.window.present();
+        if told {
+            menu.window
+                .announce(&menu.ask.hint, gtk::AccessibleAnnouncementPriority::Medium);
+        }
         menu
     }
 
