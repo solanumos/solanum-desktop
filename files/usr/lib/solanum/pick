@@ -11,6 +11,7 @@ if [[ ${1:-} == --apps ]]; then
 fi
 exec 4< <(swaymsg -t get_workspaces 2>/dev/null)
 exec 5</dev/null
+exec 6< <(pgrep -xu "$UID" orca 2>/dev/null)
 if grep -qs text-scaling-factor "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user"; then
   exec 5< <(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null)
 fi
@@ -106,14 +107,21 @@ room=$(((across - 56) * 1000 / ((letter == 120 ? 130 : letter) * percent)))
 ((width <= room)) || width=$room
 
 title="${title/#vpn/VPN}"
+title="${title^}"
 search=()
 case "$title" in
 "") search=(--prompt "" --placeholder " Type to search") ;;
-*\? | *؟) search=(${own[input]:+--prompt-color "${own[input]}"} --prompt "${title^}  ") ;;
-*) search=(--prompt "${title^} › ") ;;
+*\? | *؟) search=(${own[input]:+--prompt-color "${own[input]}"} --prompt "$title  ") ;;
+*) search=(--prompt "$title › ") ;;
 esac
 picker=(fuzzel ${kind[@]+"${kind[@]}"} --log-level=none --log-no-syslog --config "$ini" "${search[@]}" --width "$width" --lines "$lines")
 picker+=(${look[@]+"${look[@]}"} ${kept[@]+"${kept[@]}"})
+if IFS= read -r _ <&6; then
+  picker=(/usr/lib/solanum/aloud "$title")
+  ((${#kind[@]} > 0)) || picker+=(--apps)
+  picker+=(--lines "$lines" ${kept[@]+"${kept[@]}"})
+fi
+exec 6<&-
 if [[ -x /usr/lib/solanum/until-locked ]]; then
   picker=(/usr/lib/solanum/until-locked "${picker[@]}")
 fi
