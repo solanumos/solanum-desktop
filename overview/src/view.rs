@@ -687,7 +687,7 @@ impl View {
         carried.add_css_class("carried");
         self.air.put(&carried, 0.0, 0.0);
         self.root.add_css_class("carrying");
-        self.tell(false, "cancel");
+        self.tell(Marked::Nothing, "cancel");
         for each in &self.boxes {
             set(&each.button, "lifted", each.id == id);
         }
