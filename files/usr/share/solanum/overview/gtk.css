@@ -45,6 +45,10 @@ label.number {
   padding: 0 8px;
 }
 
+label.number.here {
+  box-shadow: inset 0 -2px var(--ink);
+}
+
 .screen {
   background-color: var(--raise);
 }

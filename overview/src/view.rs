@@ -524,7 +524,7 @@ impl View {
         number.add_css_class("number");
         number.set_halign(gtk::Align::Center);
         if space.focused {
-            number.add_css_class("inverted");
+            number.add_css_class("here");
         }
         cell.append(&number);
         self.places.push(Place {
@@ -578,11 +578,15 @@ impl View {
             set(&each.button, "chosen", Some(&spot) == chosen);
             set(&each.button, "dim", !shown.contains(&spot));
         }
+        let mut heading = heading;
         for each in &self.places {
             let own = each.spot.as_ref().filter(|spot| chosen == Some(*spot));
             set(&each.screen, "chosen", own.is_some());
             let named = own.is_some() && !each.name.text().is_empty();
             set(&each.name, "marked", named);
+            if named && each.name.text() == heading {
+                heading = "";
+            }
         }
         self.heading.set_text(heading);
         self.title.set_text(title);
