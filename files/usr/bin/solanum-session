@@ -30,8 +30,8 @@ if ((status != 0 && SECONDS - started < 60)) && [[ -t 0 ]]; then
       echo
     fi
     if [[ -e /sys/module/nvidia/version ]]; then
-      printf "The NVIDIA card runs on NVIDIA's own driver, %s. To use the free one,\n" "$(</sys/module/nvidia/version)"
-      printf 'press Ctrl+Alt+F3, log in, run solanum-driver nouveau, and restart.\n\n'
+      printf "The NVIDIA card runs on NVIDIA's own driver, %s.\n" "$(</sys/module/nvidia/version)"
+      printf 'To use the open-source one, press Ctrl+Alt+F3, log in,\nrun solanum-driver nouveau, and restart.\n\n'
     fi
     echo "Press Enter to go back to the login screen."
   } >&0
