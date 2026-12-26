@@ -11,11 +11,12 @@ if [[ ${1:-} == --apps ]]; then
 fi
 exec 4< <(swaymsg -t get_workspaces 2>/dev/null)
 exec 5</dev/null
+exec 6< <(pgrep -xu "$UID" orca 2>/dev/null)
 if grep -qs text-scaling-factor "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user"; then
   exec 5< <(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null)
 fi
 
-width="" lines="" kept=()
+width="" lines="" answer="" kept=()
 while (($#)); do
   case "$1" in
   --width=* | --lines=*)
@@ -24,6 +25,10 @@ while (($#)); do
     ;;
   --width | --lines)
     printf -v "${1:2}" %s "$2"
+    shift
+    ;;
+  --answer)
+    answer="$2"
     shift
     ;;
   *) kept+=("$1") ;;
@@ -54,7 +59,7 @@ while IFS== read -r name value || [[ -n $name ]]; do
   value="${value#"${value%%[![:space:]]*}"}"
   case "$part $name" in
   *" ["*) part="${name//[][]/}" ;;
-  "main line-height" | "main font") own[$name]="$value" ;;
+  "main line-height" | "main font" | "colors input") own[$name]="$value" ;;
   "main width" | "main lines") [[ ! $value =~ ^[0-9]+$ ]] || own[$name]="$value" ;;
   esac
 done <"$ini"
@@ -81,14 +86,19 @@ IFS= read -r text <&5 || true
 [[ $text =~ ^[0-9]+(\.[0-9]+)?$ ]] || text=1
 LC_ALL=C printf -v percent %.0f "${text}e2"
 look=()
-if ((percent != 100)); then
-  mapfile -t look < <(LC_ALL=C awk -v by="$text" -v letters="$written" -v line="${own[line-height]-}" 'BEGIN {
-    if (match(letters, /size=[0-9.]+/)) {
-      size = substr(letters, RSTART + 5, RLENGTH - 5) * by
-      printf "%s%s%.2f%s\n", "-f", substr(letters, 1, RSTART + 4), size, substr(letters, RSTART + RLENGTH)
-    }
-    if (line + 0 > 0) printf "--line-height=%.2f\n", line * by
-  }')
+grown() {
+  local whole="${1%%.*}" part=""
+  [[ $1 != *.* ]] || part="${1#*.}"
+  part="${part}00"
+  local size=$(((10#$whole * 100 + 10#${part:0:2}) * percent * $2 / 100000))
+  printf -v size %d.%02d $((size / 100)) $((size % 100))
+  look+=("$3$size$4")
+}
+if [[ $written =~ ^(.*size=)([0-9]+(\.[0-9]+)?)(.*)$ ]]; then
+  grown "${BASH_REMATCH[2]}" 1029 "-f${BASH_REMATCH[1]}" "${BASH_REMATCH[4]}"
+fi
+if ((percent != 100)) && [[ ${own[line-height]-} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
+  grown "${own[line-height]}" 1000 --line-height= ""
 fi
 
 IFS= read -r -d "" screen <&4 || true
@@ -106,10 +116,22 @@ room=$(((across - 56) * 1000 / ((letter == 120 ? 130 : letter) * percent)))
 ((width <= room)) || width=$room
 
 title="${title/#vpn/VPN}"
-search=(--prompt "${title:+${title^}  }")
-[[ -n $title ]] || search+=(--placeholder " Type to search")
+title="${title^}"
+white=(${own[input]:+--prompt-color "${own[input]}"})
+case "$title" in
+"") search=(--prompt "" --placeholder " Type to search") ;;
+*\? | *؟) search=(${white[@]+"${white[@]}"} --prompt "$title  ") ;;
+*) search=(--prompt "$title ›  ") ;;
+esac
+[[ -z $answer ]] || search=(${white[@]+"${white[@]}"} --prompt "$answer  ")
 picker=(fuzzel ${kind[@]+"${kind[@]}"} --log-level=none --log-no-syslog --config "$ini" "${search[@]}" --width "$width" --lines "$lines")
 picker+=(${look[@]+"${look[@]}"} ${kept[@]+"${kept[@]}"})
+if IFS= read -r _ <&6; then
+  picker=(/usr/lib/solanum/aloud "${answer:-$title}")
+  ((${#kind[@]} > 0)) || picker+=(--apps)
+  picker+=(--lines "$lines" ${kept[@]+"${kept[@]}"})
+fi
+exec 6<&-
 if [[ -x /usr/lib/solanum/until-locked ]]; then
   picker=(/usr/lib/solanum/until-locked "${picker[@]}")
 fi

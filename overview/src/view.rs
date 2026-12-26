@@ -28,6 +28,21 @@ pub enum Target {
     Name(String),
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Spot {
+    Win(i64),
+    Empty(String),
+    Fresh,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Marked {
+    Nothing,
+    Win,
+    Empty,
+    Fresh,
+}
+
 pub enum Act {
     Go(i64),
     Visit(Target),
@@ -38,7 +53,9 @@ pub type Heard = Rc<dyn Fn(Act)>;
 
 struct Place {
     target: Target,
+    spot: Option<Spot>,
     screen: gtk::Widget,
+    name: gtk::Label,
     whole: gtk::Box,
 }
 
@@ -51,14 +68,16 @@ struct Shown {
 pub struct View {
     pub root: gtk::Overlay,
     pub columns: usize,
+    climbs: bool,
     sizes: Sizes,
     search: Search,
+    nothing: gtk::Label,
     faces: Faces,
     heading: gtk::Label,
     title: gtk::Label,
     detail: gtk::Label,
     hints: Hints,
-    told: Cell<Option<(bool, &'static str)>>,
+    told: Cell<Option<(Marked, &'static str)>>,
     boxes: Vec<Shown>,
     places: Vec<Place>,
     slide: Slide,
@@ -225,15 +244,27 @@ impl View {
         let search = Search::default();
         search.on_typed(move |text| typed(Act::Search(text.to_string())));
         search.widget().set_halign(gtk::Align::Center);
-        inside.append(search.widget());
+        let wide = search.widget().measure(gtk::Orientation::Horizontal, -1).1;
+        let nothing = line("", "nothing");
+        nothing.set_halign(gtk::Align::Start);
+        nothing.set_valign(gtk::Align::Center);
+        nothing.set_margin_start((screen.width + wide) / 2 + PART);
+        nothing.set_margin_end(sizes.margin);
+        nothing.set_margin_bottom(2);
+        let top = gtk::Overlay::new();
+        top.set_child(Some(search.widget()));
+        top.add_overlay(&nothing);
+        inside.append(&top);
         let content = gtk::Box::new(gtk::Orientation::Vertical, PART);
         content.add_css_class("cells");
         let detail = line("", "detail");
         let mut view = View {
             root: gtk::Overlay::new(),
             columns: 1,
+            climbs: true,
             sizes,
             search,
+            nothing,
             faces: Faces::new(sizes, &detail),
             heading: line("", "title"),
             title: line("", "detail"),
@@ -251,7 +282,7 @@ impl View {
         whole.append(&inside);
         let hints = view.hints.widget();
         whole.append(hints);
-        view.tell(true, "close");
+        view.tell(Marked::Win, "close");
         if sizes.tight {
             whole.add_css_class("tight");
         }
@@ -274,6 +305,8 @@ impl View {
         let (columns, width) = fit(count, room, gap, caption, ratio);
         let height = (f64::from(width) / ratio).round() as i32;
         view.columns = columns as usize;
+        view.climbs = count > columns || shelf.is_some();
+        view.told.set(None);
         let cells = view.cells(desk, (width, height), caption, names, heard);
         let rows = cells.chunks(view.columns).map(|cells| {
             let row = gtk::Box::new(gtk::Orientation::Horizontal, gap);
@@ -295,17 +328,29 @@ impl View {
         view
     }
 
-    fn tell(&self, marked: bool, esc: &'static str) {
+    fn tell(&self, marked: Marked, esc: &'static str) {
         let now = Some((marked, esc));
         if self.told.replace(now) == now {
             return;
         }
-        let own = [
-            ("Left Right", &*t("move", &[])),
-            ("Enter", &t("go to it", &[])),
+        let ways = match self.climbs {
+            true => "Left Right Up Down",
+            false => "Left Right",
+        };
+        let enter = match marked {
+            Marked::Fresh => t("open it", &[]),
+            _ => t("go to it", &[]),
+        };
+        let own: [(&str, &str); 3] = [
+            (ways, &t("move", &[])),
+            ("Enter", &enter),
             ("Ctrl 1…0", &t("move it to a workspace", &[])),
         ];
-        let own = if marked { own.as_slice() } else { &[] };
+        let own: &[(&str, &str)] = match marked {
+            Marked::Nothing => &[],
+            Marked::Win => &own,
+            Marked::Empty | Marked::Fresh => &own[..2],
+        };
         self.hints.tell(own, &[("Esc", &t(esc, &[]))]);
     }
 
@@ -339,11 +384,6 @@ impl View {
         names: &mut Names,
         heard: &Heard,
     ) -> Vec<gtk::Box> {
-        let fresh = (1..).find(|number| {
-            desk.spaces
-                .iter()
-                .all(|space| space.number != Some(*number))
-        });
         let laid = desk.spaces.iter().map(|space| {
             let own = shape(space, size);
             (own, spread(space, own, names))
@@ -358,7 +398,7 @@ impl View {
         let cells =
             cells.map(|(space, (own, laid))| self.cell(space, size, own, laid, desk, heard));
         let mut cells: Vec<gtk::Box> = cells.collect();
-        cells.push(self.fresh(Target::Number(fresh.unwrap_or(1)), size, caption, heard));
+        cells.push(self.fresh(Target::Number(desk.fresh()), size, caption, heard));
         cells
     }
 
@@ -445,7 +485,12 @@ impl View {
         screen.set_halign(gtk::Align::Center);
         screen.set_valign(gtk::Align::Center);
         screen.add_css_class("screen");
-        let name = t("Workspace %s", &[&space.name]);
+        let empty = space.windows.is_empty();
+        screen.set_focusable(empty);
+        let name = match empty {
+            true => t("Workspace %s, empty", &[&space.name]),
+            false => t("Workspace %s", &[&space.name]),
+        };
         screen.update_property(&[gtk::accessible::Property::Label(&name)]);
         let cell = gtk::Box::new(gtk::Orientation::Vertical, SPACE);
         for Laid {
@@ -479,12 +524,14 @@ impl View {
         number.add_css_class("number");
         number.set_halign(gtk::Align::Center);
         if space.focused {
-            number.add_css_class("inverted");
+            number.add_css_class("here");
         }
         cell.append(&number);
         self.places.push(Place {
             target: Target::Name(space.name.clone()),
+            spot: empty.then(|| Spot::Empty(space.name.clone())),
             screen: screen.upcast(),
+            name: number,
             whole: cell.clone(),
         });
         cell
@@ -494,7 +541,6 @@ impl View {
         let button = gtk::Button::new();
         button.set_child(Some(&gtk::Label::new(Some("+"))));
         button.add_css_class("fresh");
-        button.set_focusable(false);
         button.set_size_request(size.0, size.1);
         let name = t("New workspace", &[]);
         button.update_property(&[gtk::accessible::Property::Label(&name)]);
@@ -511,7 +557,9 @@ impl View {
         cell.append(&words);
         self.places.push(Place {
             target,
+            spot: Some(Spot::Fresh),
             screen: button.upcast(),
+            name: words,
             whole: cell.clone(),
         });
         cell
@@ -519,15 +567,26 @@ impl View {
 
     pub fn mark(
         &self,
-        chosen: Option<i64>,
-        shown: &[i64],
+        chosen: Option<&Spot>,
+        shown: &[Spot],
         filter: &str,
         [heading, title, detail]: [&str; 3],
     ) {
         self.search.show(filter);
         for each in &self.boxes {
-            set(&each.button, "chosen", Some(each.id) == chosen);
-            set(&each.button, "dim", !shown.contains(&each.id));
+            let spot = Spot::Win(each.id);
+            set(&each.button, "chosen", Some(&spot) == chosen);
+            set(&each.button, "dim", !shown.contains(&spot));
+        }
+        let mut heading = heading;
+        for each in &self.places {
+            let own = each.spot.as_ref().filter(|spot| chosen == Some(*spot));
+            set(&each.screen, "chosen", own.is_some());
+            let named = own.is_some() && !each.name.text().is_empty();
+            set(&each.name, "marked", named);
+            if named && each.name.text() == heading {
+                heading = "";
+            }
         }
         self.heading.set_text(heading);
         self.title.set_text(title);
@@ -537,6 +596,14 @@ impl View {
             false => format!("· {detail}"),
         };
         self.detail.set_text(&detail);
+        if let Some(about) = self.detail.parent().filter(|_| self.sizes.tight) {
+            about.set_visible(!detail.is_empty());
+        }
+        let nothing = match chosen {
+            None => t("Nothing matches %s", &[&filter]),
+            Some(_) => String::new(),
+        };
+        self.nothing.set_text(&nothing);
         let carrying = self.root.has_css_class("carrying");
         let esc = if carrying {
             "cancel"
@@ -545,13 +612,29 @@ impl View {
         } else {
             "clear"
         };
-        self.tell(chosen.is_some() && !carrying, esc);
-        let found = self.boxes.iter().find(|each| Some(each.id) == chosen);
-        self.seen.set(found.map(|each| &each.around));
-        if let Some(found) = found {
-            found.button.grab_focus();
-            let around = self.slide.span(&found.around);
-            if let Some((around, own)) = around.zip(self.slide.span(&found.button)) {
+        let marked = match chosen.filter(|_| !carrying) {
+            None => Marked::Nothing,
+            Some(Spot::Win(_)) => Marked::Win,
+            Some(Spot::Empty(_)) => Marked::Empty,
+            Some(Spot::Fresh) => Marked::Fresh,
+        };
+        self.tell(marked, esc);
+        let found: Option<(&gtk::Widget, &gtk::Widget)> = match chosen {
+            Some(Spot::Win(id)) => {
+                let found = self.boxes.iter().find(|each| each.id == *id);
+                found.map(|each| (each.button.upcast_ref(), &each.around))
+            }
+            chosen => {
+                let mut places = self.places.iter().filter(|each| each.spot.is_some());
+                let found = places.find(|each| each.spot.as_ref() == chosen);
+                found.map(|each| (&each.screen, each.whole.upcast_ref()))
+            }
+        };
+        self.seen.set(found.map(|(_, around)| around));
+        if let Some((own, around)) = found {
+            own.grab_focus();
+            let around = self.slide.span(around);
+            if let Some((around, own)) = around.zip(self.slide.span(own)) {
                 self.slide.see(around, own);
             }
             return;
@@ -559,7 +642,7 @@ impl View {
         if let Some(window) = self.root.root().and_downcast::<gtk::Window>() {
             GtkWindowExt::set_focus(&window, None::<&gtk::Widget>);
         }
-        let said = format!("{heading}. {detail}");
+        let said = format!("{nothing}. {}", t("Press Esc to clear the search", &[]));
         self.root
             .announce(&said, gtk::AccessibleAnnouncementPriority::Medium);
     }
@@ -612,7 +695,7 @@ impl View {
         carried.add_css_class("carried");
         self.air.put(&carried, 0.0, 0.0);
         self.root.add_css_class("carrying");
-        self.tell(false, "cancel");
+        self.tell(Marked::Nothing, "cancel");
         for each in &self.boxes {
             set(&each.button, "lifted", each.id == id);
         }

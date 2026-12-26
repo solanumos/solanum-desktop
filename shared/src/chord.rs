@@ -79,6 +79,20 @@ pub fn heard(display: &gdk::Display, key: gdk::Key, code: u32, state: gdk::Modif
     Heard::Chord(chord)
 }
 
+fn printed(code: u32) -> Option<String> {
+    match code {
+        10..=18 => Some((code - 9).to_string()),
+        19 => Some(String::from("0")),
+        49 => Some(String::from("`")),
+        _ => None,
+    }
+}
+
+pub fn by_code(chord: &str, code: u32) -> Option<String> {
+    let (held, _) = chord.rsplit_once('+')?;
+    Some(format!("{held}+{}", printed(code)?))
+}
+
 pub fn base(chord: &str) -> &str {
     chord.split(" (").next().unwrap_or(chord)
 }

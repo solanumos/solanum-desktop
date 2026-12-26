@@ -28,6 +28,10 @@ fn entry(info: &gio::DesktopAppInfo) -> Option<Entry> {
 }
 
 impl Entries {
+    pub fn forget(&mut self) {
+        *self = Entries::default();
+    }
+
     pub fn find(&mut self, name: &str) -> Option<Entry> {
         if let Some(found) = self.known.get(name) {
             return found.clone();

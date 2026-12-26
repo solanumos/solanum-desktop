@@ -14,7 +14,7 @@ use solanum_common::pixels::{
 };
 use solanum_common::sway::ipc::{WindowChange, WorkspaceChange};
 use solanum_common::sway::{
-    self, Event, EventType, Fallible, GAP, Node, NodeType, Rect, Sway, Workspace,
+    self, Event, EventType, Fallible, Node, NodeType, Rect, Sway, Workspace,
 };
 use solanum_common::{log, run};
 
@@ -160,6 +160,13 @@ struct Edges {
     drawn: Option<Instant>,
     back: HashMap<String, String>,
     count: usize,
+    connected: usize,
+}
+
+fn lid(verb: &str) {
+    if let Err(error) = run::detach("solanum-lid", &[verb]) {
+        log::warn(format_args!("solanum-lid can't run: {error}"));
+    }
 }
 
 fn quote(text: &str) -> String {
@@ -187,9 +194,11 @@ impl Edges {
             drawn: None,
             back: HashMap::new(),
             count: 0,
+            connected: 0,
         };
         let tree = edges.sway.tree()?;
         edges.count = tree.nodes.len();
+        edges.connected = edges.sway.outputs().map_or(0, |screens| screens.len());
         edges.remember(&tree);
         edges.view = view(&tree, &edges.sway.workspaces()?);
         Ok(edges)
@@ -231,6 +240,9 @@ impl Edges {
         if !relevant && !placed {
             return Ok(false);
         }
+        if events.iter().any(|event| matches!(event, Event::Output(_))) {
+            lid(if self.unlit() { "dark" } else { "screens" });
+        }
         let tree = self.sway.tree()?;
         self.keys_back(&tree)?;
         if placed {
@@ -256,6 +268,14 @@ impl Edges {
                 Act::NONE
             }
         }
+    }
+
+    fn unlit(&mut self) -> bool {
+        let Ok(screens) = self.sway.outputs() else {
+            return false;
+        };
+        let fewer = screens.len() < std::mem::replace(&mut self.connected, screens.len());
+        fewer && !screens.iter().any(|screen| screen.active)
     }
 
     fn keys_back(&mut self, tree: &Node) -> Fallible<()> {
@@ -303,7 +323,13 @@ impl Edges {
         else {
             return Ok(());
         };
-        let Some(area) = sway::zone(zone, Rect::from(workspace.rect), GAP) else {
+        let outputs = self.sway.outputs()?;
+        let Some(screen) = outputs.iter().find(|each| each.name == output) else {
+            return Ok(());
+        };
+        let room = Rect::from(workspace.rect);
+        let gap = solanum_snap::gap(room, Rect::from(screen.rect));
+        let Some(area) = sway::zone(zone, room, gap) else {
             return Ok(());
         };
         self.sway.run(&format!(
@@ -592,6 +618,7 @@ fn main() -> ExitCode {
             return ExitCode::FAILURE;
         }
     };
+    lid("screens");
     let edges = Rc::new(RefCell::new(edges));
     loop {
         if let Err(error) = pixels::layers("solanum-edges", Loop(Rc::clone(&edges))) {

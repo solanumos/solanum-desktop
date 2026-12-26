@@ -1,12 +1,30 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-group="${1:-}"
-id="${2:-}"
-[[ $group =~ ^(pad|min)$ && $id =~ ^[0-9]*$ ]] || {
+usage() {
   echo "usage: solanum-hide pad|min [WINDOW]" >&2
+  echo "       solanum-hide show pad|min" >&2
   exit 1
 }
+
+show() {
+  local commands
+  commands="$(swaymsg -t get_tree | jq -r --arg mark "^_$1-" '
+    def marked: [.. | objects | select(any(.marks[]?; test($mark))) | .id];
+    marked as $all
+    | ([.. | objects | select(.name? == "__i3_scratch")] | marked) as $hidden
+    | (if $hidden == [] then $all else $hidden end) | map("[con_id=\(.)] scratchpad show") | join(";")')"
+  [[ -z $commands ]] || swaymsg -q "$commands"
+}
+
+group="${1:-}"
+id="${2:-}"
+if [[ $group == show ]]; then
+  [[ $id =~ ^(pad|min)$ ]] || usage
+  show "$id"
+  exit
+fi
+[[ $group =~ ^(pad|min)$ && $id =~ ^[0-9]*$ ]] || usage
 other=min
 [[ $group == pad ]] || other=pad
 [[ -n $id ]] || id="$(swaymsg -t get_tree | jq -r '.. | objects | select(.focused and .pid) | .id')"

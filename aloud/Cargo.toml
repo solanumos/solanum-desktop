@@ -1,0 +1,11 @@
+[package]
+name = "aloud"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[dependencies]
+desktop-renderer.workspace = true
+desktop-shared.workspace = true
+solanum-common = { workspace = true, features = ["gtk"] }

@@ -12,6 +12,15 @@ dependencies = [
 ]
 
 [[package]]
+name = "aloud"
+version = "0.1.0"
+dependencies = [
+ "desktop-renderer",
+ "desktop-shared",
+ "solanum-common",
+]
+
+[[package]]
 name = "autocfg"
 version = "1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -932,6 +941,7 @@ name = "solanum-edges"
 version = "0.1.0"
 dependencies = [
  "solanum-common",
+ "solanum-snap",
 ]
 
 [[package]]

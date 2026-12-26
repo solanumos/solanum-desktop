@@ -2,18 +2,42 @@
 set -euo pipefail
 
 panel='^(eDP|LVDS|DSI)-'
-outputs="$(swaymsg -t get_outputs)"
+wanted='test($panel)'
+
+locks() {
+  [[ ! -e $HOME/.config/solanum/sway/lid.conf && $(solanum-idle print 2>/dev/null) == *"before-sleep solanum-lock"* ]]
+}
+
+closed() {
+  grep -qs closed /proc/acpi/button/lid/*/state
+}
+
 case "${1:-}" in
-  shut)
-    jq -e --arg panel "$panel" 'any(.[]; .active and (.name | test($panel) | not))' <<<"$outputs" >/dev/null || exit 0
+  shut | screens)
+    [[ $1 == shut ]] || closed || exit 0
+    outputs="$(swaymsg -t get_outputs)"
+    if ! jq -e --arg panel "$panel" 'any(.[]; .active and (.name | test($panel) | not))' <<<"$outputs" >/dev/null; then
+      [[ $1 == shut ]] && locks || exit 0
+      exec solanum-lock
+    fi
+    outputs="$(jq 'map(select(.active))' <<<"$outputs")"
     action=disable
     ;;
-  open) action=enable ;;
+  open)
+    outputs="$(swaymsg -t get_outputs)"
+    action=enable
+    ;;
+  dark)
+    outputs="$(swaymsg -t get_outputs)"
+    ! jq -e 'any(.[]; .active)' <<<"$outputs" >/dev/null || exit 0
+    if closed; then wanted='test($panel) | not'; else wanted=true; fi
+    action=enable
+    ;;
   *)
-    echo "usage: solanum-lid shut|open" >&2
+    echo "usage: solanum-lid shut|open|screens|dark" >&2
     exit 1
     ;;
 esac
-jq -r --arg panel "$panel" '.[] | select(.name | test($panel)) | .name' <<<"$outputs" | while read -r name; do
-  swaymsg output "$name" "$action" >/dev/null
+jq -r --arg panel "$panel" ".[] | select(.name | $wanted) | .name" <<<"$outputs" | while read -r name; do
+  swaymsg output "$name" "$action" >/dev/null || true
 done

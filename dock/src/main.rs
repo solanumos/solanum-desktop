@@ -11,7 +11,7 @@ use std::rc::Rc;
 use desktop_shared::apps::Entries;
 use desktop_shared::events;
 use solanum_common::look::gtk::prelude::*;
-use solanum_common::look::gtk::{self, gdk, glib};
+use solanum_common::look::gtk::{self, gdk, gio, glib};
 use solanum_common::sway::Sway;
 use solanum_common::{log, look, run};
 
@@ -172,6 +172,15 @@ fn begin(app: &gtk::Application, sway: Sway, settings: Settings) {
         app.quit();
         return;
     }
+    let kept = Rc::downgrade(&dock);
+    let installed = gio::AppInfoMonitor::get();
+    installed.connect_changed(move |_| {
+        if let Some(dock) = kept.upgrade() {
+            dock.entries.borrow_mut().forget();
+            dock.refresh();
+        }
+    });
+    std::mem::forget(installed);
     if let Some(display) = gdk::Display::default() {
         let monitors = display.monitors();
         for monitor in monitors.iter::<gdk::Monitor>().flatten() {

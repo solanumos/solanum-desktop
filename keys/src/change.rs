@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -7,7 +8,7 @@ use solanum_common::run::Limit;
 use solanum_common::sway::Binding;
 use solanum_common::{fs as atomic, paths};
 
-pub const MODE: &str = "solanum-keys";
+pub const MODE: &str = "NEW KEYS";
 
 fn flags(binding: &Binding) -> String {
     let mut flags = String::new();
@@ -183,6 +184,42 @@ pub fn kept(binding: &Binding) -> Option<Kept> {
         return Some(Kept::Mode);
     }
     written.late.map(Kept::Late)
+}
+
+fn past(text: &str) -> &str {
+    text.split_once([' ', '\t'])
+        .map_or("", |(_, rest)| rest.trim_start())
+}
+
+pub fn made() -> HashSet<(String, String)> {
+    let file = paths::yours("sway").join("keys.conf");
+    let text = fs::read_to_string(file).unwrap_or_default();
+    let lines: Vec<&str> = text.lines().map(str::trim).collect();
+    let mut made = HashSet::new();
+    for (at, line) in lines.iter().enumerate() {
+        let kind = line.split([' ', '\t']).next();
+        if !matches!(kind, Some("bindsym" | "bindcode")) {
+            continue;
+        }
+        let name = at
+            .checked_sub(1)
+            .and_then(|at| lines[at].strip_prefix("#:"))
+            .map(str::trim_start);
+        let moved = at
+            .checked_sub(2)
+            .is_some_and(|at| name.is_some() && lines[at].starts_with("unbind"));
+        if moved {
+            continue;
+        }
+        let mut rest = past(line);
+        while rest.starts_with("--") {
+            rest = past(rest);
+        }
+        let command = past(rest);
+        let name = name.filter(|name| !name.is_empty()).unwrap_or(command);
+        made.insert((name.to_string(), command.to_string()));
+    }
+    made
 }
 
 fn unbind(binding: &Binding) -> (String, String) {
