@@ -16,7 +16,7 @@ if grep -qs text-scaling-factor "${XDG_CONFIG_HOME:-$HOME/.config}/dconf/user"; 
   exec 5< <(gsettings get org.gnome.desktop.interface text-scaling-factor 2>/dev/null)
 fi
 
-width="" lines="" bright="" kept=()
+width="" lines="" answer="" kept=()
 while (($#)); do
   case "$1" in
   --width=* | --lines=*)
@@ -28,7 +28,7 @@ while (($#)); do
     shift
     ;;
   --answer)
-    kept+=(--placeholder "$2") bright=yes
+    answer="$2"
     shift
     ;;
   *) kept+=("$1") ;;
@@ -100,7 +100,6 @@ fi
 if ((percent != 100)) && [[ ${own[line-height]-} =~ ^[0-9]+(\.[0-9]+)?$ ]]; then
   grown "${own[line-height]}" 1000 --line-height= ""
 fi
-[[ -z $bright || -z ${own[input]:-} ]] || look+=(--placeholder-color "${own[input]}")
 
 IFS= read -r -d "" screen <&4 || true
 exec 4<&- 5<&-
@@ -118,16 +117,17 @@ room=$(((across - 56) * 1000 / ((letter == 120 ? 130 : letter) * percent)))
 
 title="${title/#vpn/VPN}"
 title="${title^}"
-search=()
+white=(${own[input]:+--prompt-color "${own[input]}"})
 case "$title" in
 "") search=(--prompt "" --placeholder " Type to search") ;;
-*\? | *؟) search=(${own[input]:+--prompt-color "${own[input]}"} --prompt "$title  ") ;;
+*\? | *؟) search=(${white[@]+"${white[@]}"} --prompt "$title  ") ;;
 *) search=(--prompt "$title ›  ") ;;
 esac
+[[ -z $answer ]] || search=(${white[@]+"${white[@]}"} --prompt "$answer  ")
 picker=(fuzzel ${kind[@]+"${kind[@]}"} --log-level=none --log-no-syslog --config "$ini" "${search[@]}" --width "$width" --lines "$lines")
 picker+=(${look[@]+"${look[@]}"} ${kept[@]+"${kept[@]}"})
 if IFS= read -r _ <&6; then
-  picker=(/usr/lib/solanum/aloud "$title")
+  picker=(/usr/lib/solanum/aloud "${answer:-$title}")
   ((${#kind[@]} > 0)) || picker+=(--apps)
   picker+=(--lines "$lines" ${kept[@]+"${kept[@]}"})
 fi
